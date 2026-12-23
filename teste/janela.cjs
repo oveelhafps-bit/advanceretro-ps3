@@ -79,7 +79,17 @@ app.whenReady().then(async () => {
     const cor = async n => { foto(n); await sleep(200); const { nativeImage } = require('electron'), i = nativeImage.createFromPath(path.join(SAIDA, n + '.png')), L = i.getSize().width, b = i.toBitmap(), k = (400 * L + 500) * 4; return [b[k + 2], b[k + 1], b[k]].join(); };
     const cinza = c => c.split(',').every(v => Math.abs(v - 170) < 8);
     // janela do jogo "em camadas" (WS_EX_LAYERED): ela passa a ter a própria imagem, em vez de usar a da janela do app
-    if (process.env.EM_CAMADAS) { console.log(execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -Name L -Namespace M -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint c); [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i); [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v); [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint k, byte a, uint f);'; $j=[M.L]::GetWindow([IntPtr]${parent}, 5); $e=[M.L]::GetWindowLong($j,-20); [void][M.L]::SetWindowLong($j,-20,($e -bor 0x80000)); "em camadas: $([M.L]::SetLayeredWindowAttributes($j,0,255,2)) $([M.L]::GetWindowLong($j,-20).ToString('x'))"`], { timeout: 60000 }).toString().trim()); await sleep(1500); }
+    if (process.env.EM_CAMADAS) {
+      const arq = path.join(SAIDA, 'camadas.ps1'); fs.writeFileSync(arq, `Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class CM { [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+[DllImport("user32.dll", SetLastError=true)] static extern int GetWindowLong(IntPtr h, int i); [DllImport("user32.dll", SetLastError=true)] static extern int SetWindowLong(IntPtr h, int i, int v);
+[DllImport("user32.dll", SetLastError=true)] static extern bool SetLayeredWindowAttributes(IntPtr h, uint k, byte a, uint f);
+public static string V(IntPtr p) { var h = FindWindowEx(p, IntPtr.Zero, "Qt6121QWindowIcon", null); int e = GetWindowLong(h, -20); SetWindowLong(h, -20, e | 0x80000); int er = Marshal.GetLastWin32Error(); bool ok = SetLayeredWindowAttributes(h, 0, 255, 2); return "em camadas: " + h + " " + e.ToString("x") + " -> " + GetWindowLong(h, -20).ToString("x") + " " + ok + " erro " + er + "/" + Marshal.GetLastWin32Error(); } }
+"@
+[CM]::V([IntPtr]${parent})`);
+      console.log(execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', arq], { timeout: 60000 }).toString().trim()); await sleep(1500);
+    }
     let c = await cor('c0-antes'); ok('jogo antes da camada', cinza(c), c);
     const f = new BrowserWindow({ ...(process.env.SEM_MAE ? {} : { parent: w }), x: Number(process.env.DESLOCA) || 0, y: 60, width: 1000, height: 580, show: false, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, thickFrame: false, roundedCorners: false, focusable: false, skipTaskbar: true, resizable: false });
     await f.loadURL('data:text/html,<body style="margin:0;background:transparent"><div style="position:absolute;left:12px;top:12px;width:90px;height:40px;background:%23222;color:%235e8">60 FPS</div>');
