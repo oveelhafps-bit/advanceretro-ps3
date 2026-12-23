@@ -447,12 +447,27 @@ namespace
 		return words;
 	}
 
+#ifdef _WIN32
+	// a janela do app (Chromium) não guarda uma imagem própria no Windows, e o que o Vulkan desenha do jeito comum numa janela
+	// dentro dela não aparece. "Em camadas", a do jogo passa a ter a imagem dela (pede o Windows 8 no manifesto do programa)
+	void OwnSurface(HWND hwnd)
+	{
+		const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+		if (style & WS_EX_LAYERED)
+			return;
+		SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED);
+		if (!SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA))
+			ar_log.error("A janela do jogo ficou sem imagem própria (erro %d).", static_cast<u32>(GetLastError()));
+	}
+#endif
+
 	void ApplyBounds()
 	{
 		QWindow* window = s_state.window;
 		if (!window || !s_state.have_bounds || !AdvanceRetro::IsEmbedded())
 			return;
 #ifdef _WIN32
+		OwnSurface(reinterpret_cast<HWND>(window->winId())); // o Qt refaz o estilo da janela ao mudar os "flags"
 		// o app manda pixels físicos: vão direto para o Windows, sem arredondar pela escala da tela. HWND_TOP: ao mudar de
 		// tamanho, o Chromium do app põe a janela invisível dele por cima da nossa, e os cliques no jogo iriam para o app
 		if (SetWindowPos(reinterpret_cast<HWND>(window->winId()), HWND_TOP, s_state.bx, s_state.by, s_state.bw, s_state.bh,

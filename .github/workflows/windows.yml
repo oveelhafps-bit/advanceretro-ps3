@@ -8,12 +8,6 @@ on:
       compilacao:
         description: Só testar o emulador de uma compilação que já terminou (número da execução)
         default: ''
-      janela:
-        description: Só fotografar, com jeitos diferentes de compor a janela do app
-        default: ''
-      aviso:
-        description: Fechar o aviso de versão não oficial (compilações antigas)
-        default: ''
   push:
     branches: [principal]
     paths: [BASE, aplicar.py, "src/**", "teste/**", ".github/workflows/windows.yml"]
@@ -166,7 +160,6 @@ jobs:
       - name: Testar
         env:
           FONTE: ${{ github.workspace }}\rpcs3
-          AVISO: ${{ inputs.aviso }}
         run: |
           falhou=0
           roda() { # nome, programa, modo
@@ -175,17 +168,11 @@ jobs:
             cp "copia-$1"/log/*.log "copia-$1"/*.log "saida/$1/" 2>/dev/null || true
             taskkill //F //IM rpcs3.exe > /dev/null 2>&1 || true
           }
-          if [ -n "${{ inputs.janela }}" ]; then # só as fotos, com jeitos diferentes de compor a janela do app
-            printf '%s' '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application></compatibility></assembly>' > compat.xml
-            MT="$(ls -d /c/Program\ Files\ \(x86\)/Windows\ Kits/10/bin/10*/x64/mt.exe | tail -1)"
-            MSYS_NO_PATHCONV=1 "$MT" -nologo "-inputresource:emulador\\rpcs3.exe;#1" -manifest compat.xml "-outputresource:emulador\\rpcs3.exe;#1"
-            COM_PLACA=1 COMUTADORES='nada' EM_CAMADAS=1 roda camada-propria-comum gs_gcm_tetris.elf camada
-            COM_PLACA=1 COMUTADORES='nada' EM_CAMADAS=1 roda camada-cubo gs_gcm_cube.elf camada
-            exit 0
-          fi
           roda tetris gs_gcm_tetris.elf ''
           roda cubo gs_gcm_cube.elf ''
           roda teclas gs_gcm_tetris.elf teclas
+          roda camada gs_gcm_tetris.elf camada
+          COM_PLACA=1 roda camada-placa gs_gcm_tetris.elf camada
           roda pausado gs_gcm_tetris.elf pausado
           roda queda gs_gcm_tetris.elf queda
           # instalar o firmware sem janela: com um arquivo ruim, sai sem erro fatal e sem deixar nada aberto

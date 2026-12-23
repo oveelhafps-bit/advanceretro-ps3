@@ -1,7 +1,7 @@
 // O emulador compilado, com o modo integrado, dentro de uma janela do Electron, sem placa de vídeo. O "jogo" é um programa
 // livre que vem no código do RPCS3 (bin/test). Variáveis:
 //   RPCS3 = o programa compilado; FONTE = o código do RPCS3; QT_DIR = pasta do Qt (só no Linux); SAIDA = pasta das fotos
-//   ELF = programa de teste (gs_gcm_cube.elf, gs_gcm_tetris.elf...); MODO = teclas | pausado | queda (testes curtos)
+//   ELF = programa de teste (gs_gcm_cube.elf, gs_gcm_tetris.elf...); MODO = teclas | camada | pausado | queda (testes curtos)
 // Linux: xvfb-run -a -s "-screen 0 1000x640x24" electron --no-sandbox teste/janela.cjs (pede imagemagick e xdotool)
 // Windows: electron teste\janela.cjs. O teste escreve a configuração na pasta do emulador: use uma cópia.
 const { app, BrowserWindow } = require('electron'); const { spawn, execFileSync } = require('child_process'); const fs = require('fs'), path = require('path');
@@ -35,10 +35,7 @@ const janelas = pai => {
 };
 const evs = []; let ruins = 0; const ok = (n, c, i = '') => { if (!c) ruins++; console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' ? ' :: ' + i : '')); };
 const ate = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const r = await f(); if (r) return r; await sleep(150); } return null; };
-if (!process.env.COM_PLACA) app.disableHardwareAcceleration();
-// a janela do Chromium não guarda uma imagem própria (RemoveRedirectionBitmap), e o que um programa desenha dentro dela do jeito
-// antigo do Windows não aparece. O app desliga isso; o teste também
-for (const c of (process.env.COMUTADORES || (WIN ? 'disable-features=RemoveRedirectionBitmap' : '')).split(' ').filter(Boolean)) app.commandLine.appendSwitch(...c.split('='));
+if (!process.env.COM_PLACA) app.disableHardwareAcceleration(); // COM_PLACA: a janela do app composta como num PC comum
 process.on('unhandledRejection', e => { console.log('FALHA', e && e.stack || e); app.exit(1); });
 app.whenReady().then(async () => {
   const CFG = WIN ? path.join(path.dirname(RPCS3), 'config') : path.join(HOME, '.config', 'rpcs3'); fs.mkdirSync(CFG, { recursive: true }); fs.mkdirSync(SAIDA, { recursive: true });
@@ -55,7 +52,6 @@ app.whenReady().then(async () => {
   const raw = l => s.raw(l), ack = async l => { const n = evs.length; raw(l); const c = l.split(' ')[0]; const r = await ate(() => evs.slice(n).find(e => (e.ev === 'ack' || e.ev === 'error') && e.cmd === c)); return r ? r.ev + (r.message ? ':' + r.message : '') : 'nada'; };
   const h = await Promise.race([s.ready.catch(e => 'erro ' + e), sleep(60000).then(() => 'tempo')]); ok('hello', h && h.emu === 'rpcs3', JSON.stringify(h));
   ok('bounds', (await ack('bounds 0 60 1000 580')) === 'ack'); ok('jogo rodando', await ate(() => evs.find(e => e.ev === 'state' && e.state === 'running'), 30000)); ok('quadros', await ate(() => evs.find(e => e.ev === 'perf' && e.fps > 5), 120000), JSON.stringify(evs.filter(e => e.ev === 'perf').slice(-1)[0])); await sleep(1500);
-  if (process.env.AVISO) { try { execFileSync('powershell', ['-NoProfile', '-Command', `$w = New-Object -ComObject WScript.Shell; [void]$w.AppActivate('Experimental Build Warning'); Start-Sleep 1; $w.SendKeys('%y')`], { timeout: 60000 }); } catch {} await sleep(2500); }
   foto('1-cubo'); janelas(parent);
   if (process.env.MODO) {
   const modo = process.env.MODO;
@@ -78,22 +74,10 @@ app.whenReady().then(async () => {
   if (modo === 'camada') {
     const cor = async n => { foto(n); await sleep(200); const { nativeImage } = require('electron'), i = nativeImage.createFromPath(path.join(SAIDA, n + '.png')), L = i.getSize().width, b = i.toBitmap(), k = (400 * L + 500) * 4; return [b[k + 2], b[k + 1], b[k]].join(); };
     const cinza = c => c.split(',').every(v => Math.abs(v - 170) < 8);
-    // janela do jogo "em camadas" (WS_EX_LAYERED): ela passa a ter a própria imagem, em vez de usar a da janela do app
-    if (process.env.EM_CAMADAS) {
-      const arq = path.join(SAIDA, 'camadas.ps1'); fs.writeFileSync(arq, `Add-Type @"
-using System; using System.Runtime.InteropServices;
-public class CM { [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
-[DllImport("user32.dll", SetLastError=true)] static extern int GetWindowLong(IntPtr h, int i); [DllImport("user32.dll", SetLastError=true)] static extern int SetWindowLong(IntPtr h, int i, int v);
-[DllImport("user32.dll", SetLastError=true)] static extern bool SetLayeredWindowAttributes(IntPtr h, uint k, byte a, uint f);
-public static string V(IntPtr p) { var h = FindWindowEx(p, IntPtr.Zero, "Qt6121QWindowIcon", null); int e = GetWindowLong(h, -20); SetWindowLong(h, -20, e | 0x80000); int er = Marshal.GetLastWin32Error(); bool ok = SetLayeredWindowAttributes(h, 0, 255, 2); return "em camadas: " + h + " " + e.ToString("x") + " -> " + GetWindowLong(h, -20).ToString("x") + " " + ok + " erro " + er + "/" + Marshal.GetLastWin32Error(); } }
-"@
-[CM]::V([IntPtr]${parent})`);
-      console.log(execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', arq], { timeout: 60000 }).toString().trim()); await sleep(1500);
-    }
     let c = await cor('c0-antes'); ok('jogo antes da camada', cinza(c), c);
-    const f = new BrowserWindow({ ...(process.env.SEM_MAE ? {} : { parent: w }), x: Number(process.env.DESLOCA) || 0, y: 60, width: 1000, height: 580, show: false, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, thickFrame: false, roundedCorners: false, focusable: false, skipTaskbar: true, resizable: false });
+    const f = new BrowserWindow({ parent: w, x: 0, y: 60, width: 1000, height: 580, show: false, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, thickFrame: false, roundedCorners: false, focusable: false, skipTaskbar: true, resizable: false });
     await f.loadURL('data:text/html,<body style="margin:0;background:transparent"><div style="position:absolute;left:12px;top:12px;width:90px;height:40px;background:%23222;color:%235e8">60 FPS</div>');
-    if (process.env.SEM_RECORTE !== '1') f.setShape([{ x: 12, y: 12, width: 90, height: 40 }]); f.showInactive(); await sleep(2500); c = await cor('c1-com'); ok('jogo em volta da camada', cinza(c), c); janelas(parent);
+    f.setShape([{ x: 12, y: 12, width: 90, height: 40 }]); f.showInactive(); await sleep(2500); c = await cor('c1-com'); ok('jogo em volta da camada', cinza(c), c); janelas(parent);
     f.setShape([]); await sleep(1500); c = await cor('c2-sem-recorte'); ok('com a camada inteira, sem recorte', cinza(c), c);
     f.hide(); await sleep(1500); c = await cor('c3-depois'); ok('jogo depois da camada', cinza(c), c);
   }
