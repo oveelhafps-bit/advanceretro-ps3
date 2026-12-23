@@ -144,6 +144,19 @@ jobs:
           curl -sSfL -o vk.zip https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip && 7z x -y -ovk vk.zip > /dev/null
           cp "$(find vk -path '*x64*' -name vulkan-1.dll | head -1)" emulador/
           reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/mesa/x64/lvp_icd.x86_64.json")" //t REG_DWORD //d 0 //f
+      - name: O programa abre sozinho
+        shell: pwsh
+        run: |
+          # sem o app: se algo impede o RPCS3 de abrir, o texto do erro aparece aqui (ele abre outra cópia dele com --error)
+          Copy-Item -Recurse emulador copia-solto
+          $p = Start-Process copia-solto\rpcs3.exe -PassThru
+          Start-Sleep 12
+          Get-CimInstance Win32_Process -Filter "Name='rpcs3.exe'" | ForEach-Object { "$($_.ProcessId): $($_.CommandLine)" }
+          Get-Process rpcs3 -ErrorAction SilentlyContinue | ForEach-Object { "janela: $($_.MainWindowTitle)" }
+          New-Item -ItemType Directory -Force saida | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save("$PWD\saida\solto.png")
+          "saiu: $($p.HasExited) $($p.ExitCode)"; Stop-Process -Name rpcs3 -Force -ErrorAction SilentlyContinue
+          Get-ChildItem copia-solto; Get-ChildItem -Recurse copia-solto\log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Tail 40 }
       - name: Testar
         env:
           FONTE: ${{ github.workspace }}\rpcs3
