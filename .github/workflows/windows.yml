@@ -1,0 +1,154 @@
+name: Windows
+
+# Compila o RPCS3 com o modo integrado, com os mesmos passos e versões do RPCS3 oficial (.github/workflows/rpcs3.yml deles
+# no commit de BASE), e testa o resultado num Windows em português, sem firmware da Sony e sem jogo de ninguém.
+on:
+  workflow_dispatch:
+  push:
+    branches: [principal]
+    paths: [BASE, aplicar.py, "src/**", "teste/**", ".github/workflows/windows.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compilar:
+    name: Compilar
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 240
+    env:
+      COMPILER: msvc
+      LLVM_VER: '23.1.6'
+      QT_VER_MAIN: '6'
+      QT_VER: '6.12.1'
+      QT_VER_MSVC: 'msvc2022'
+      QT_DATE: '202611180427'
+      VULKAN_VER: '1.4.341.1'
+      VULKAN_SDK_SHA: 'bcf2d75aa9556889ab974858666e20b3655b6055a0db704ccb47279ff33b5bfe'
+      CCACHE_SHA: '859141059ac950e1e8cd042c66f842f26b9e3a62a1669a69fe6ba180cb58bbdf'
+      CCACHE_BIN_DIR: 'C:\ccache_bin'
+      CCACHE_DIR: 'C:\ccache'
+      CCACHE_INODECACHE: 'true'
+      CCACHE_SLOPPINESS: 'time_macros'
+      CCACHE_MAXSIZE: '3G'
+      DEPS_CACHE_DIR: ./dependency_cache
+      BUILD_REPOSITORY_NAME: AdvanceRetro
+      BUILD_SOURCEBRANCHNAME: ps3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ar
+      - name: Baixar o RPCS3 e pôr o modo integrado
+        run: |
+          git clone -q --filter=blob:none https://github.com/RPCS3/rpcs3 rpcs3
+          cd rpcs3 && git checkout -q "$(cat ../ar/BASE)" && git log -1 --format='%H %cd'
+          python ../ar/aplicar.py . && git diff --stat
+      - uses: nuget/setup-nuget@v2
+      - name: Preparar
+        working-directory: rpcs3
+        run: |
+          nuget restore rpcs3.sln
+          echo "QTDIR=C:\\Qt\\$QT_VER\\${QT_VER_MSVC}_64" >> "$GITHUB_ENV"
+          echo "VULKAN_SDK=C:\\VulkanSDK\\$VULKAN_VER" >> "$GITHUB_ENV"
+          echo "BUILD_ARTIFACTSTAGINGDIRECTORY=$(cygpath -m "$RUNNER_TEMP")/pronto" >> "$GITHUB_ENV"
+          .ci/get_keys-windows.sh
+      - uses: actions/cache/restore@v4
+        with:
+          path: C:\ccache
+          key: ccache-${{ github.run_id }}
+          restore-keys: ccache-
+      - uses: actions/cache@v4
+        with:
+          path: rpcs3/dependency_cache
+          key: deps-${{ env.QT_VER }}-${{ env.VULKAN_SDK_SHA }}-${{ env.CCACHE_SHA }}-${{ hashFiles('rpcs3/llvm.lock') }}
+      - name: Baixar as dependências
+        working-directory: rpcs3
+        run: |
+          .ci/setup-windows.sh
+          .ci/setup-windows-ci-vars.sh win64 msvc
+          grep -E '^[A-Z_]+=' .ci/ci-vars.env >> "$GITHUB_ENV"
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compilar
+        working-directory: rpcs3
+        shell: pwsh
+        run: msbuild rpcs3.sln /p:Configuration=Release /v:minimal /p:Platform=x64 /p:PreferredToolArchitecture=x64 /p:CLToolPath=${{ env.CCACHE_BIN_DIR }} /p:UseMultiToolTask=true /p:CustomAfterMicrosoftCommonTargets="${{ github.workspace }}\rpcs3\buildfiles\msvc\ci_only.targets"
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: C:\ccache
+          key: ccache-${{ github.run_id }}
+      - name: Montar o pacote
+        working-directory: rpcs3
+        run: |
+          mkdir -p "$BUILD_ARTIFACTSTAGINGDIRECTORY"
+          .ci/deploy-windows.sh > /dev/null
+          rm -rf bin/test
+          # o emulador leva junto as nossas mudanças e a licença (GPL-2.0)
+          mkdir -p bin/codigo-advanceretro && cp -r ../ar/{BASE,aplicar.py,src,README.md,LICENSE} bin/codigo-advanceretro/
+          printf '{ "emu": "rpcs3", "proto": 1, "base": "%s", "commit": "%s", "codigo": "https://github.com/%s/tree/%s" }\n' "$AVVER" "$(cat ../ar/BASE)" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > bin/advanceretro-integrado.json
+          cat bin/advanceretro-integrado.json; ls -la bin; sha256sum bin/rpcs3.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AdvanceRetro-PS3
+          path: rpcs3/bin
+          if-no-files-found: error
+
+  testar:
+    name: Testar no Windows
+    needs: compilar
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ar
+      - name: Windows em português do Brasil
+        shell: pwsh
+        run: |
+          Set-Culture pt-BR
+          Set-WinHomeLocation -GeoId 32
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: AdvanceRetro-PS3
+          path: emulador
+      - name: Electron, programas de teste e vídeo por software
+        run: |
+          mkdir el && (cd el && npm init -y > /dev/null && npm i --no-audit --no-fund electron@44.9.3 && node node_modules/electron/install.js)
+          git clone -q --depth 1 --filter=blob:none --no-checkout https://github.com/RPCS3/rpcs3 rpcs3
+          cd rpcs3 && git fetch -q --depth 1 origin "$(cat ../ar/BASE)" && git checkout -q FETCH_HEAD -- bin/test rpcs3/Emu/Cell/lv2/sys_prx.cpp && cd ..
+          # a máquina não tem placa de vídeo: usa o Vulkan por software que vem no Electron (só no teste)
+          D=el/node_modules/electron/dist; ls $D/*vulkan* $D/*swiftshader* && cp $D/vulkan-1.dll emulador/
+          reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/$D/vk_swiftshader_icd.json")" //t REG_DWORD //d 0 //f
+      - name: Testar
+        env:
+          FONTE: ${{ github.workspace }}\rpcs3
+        run: |
+          falhou=0
+          roda() { # nome, programa, modo
+            cp -r emulador "copia-$1"; echo "== $1"
+            RPCS3="$(cygpath -w "$PWD/copia-$1/rpcs3.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" ELF=$2 MODO=$3 timeout 420 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
+            cp "copia-$1"/log/*.log "copia-$1"/*.log "saida/$1/" 2>/dev/null || true
+            taskkill //F //IM rpcs3.exe > /dev/null 2>&1 || true
+          }
+          roda tetris gs_gcm_tetris.elf ''
+          roda cubo gs_gcm_cube.elf ''
+          roda teclas gs_gcm_tetris.elf teclas
+          roda pausado gs_gcm_tetris.elf pausado
+          roda queda gs_gcm_tetris.elf queda
+          exit $falhou
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resultado-do-teste
+          path: saida

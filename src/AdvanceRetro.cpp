@@ -1,0 +1,897 @@
+// SPDX-FileCopyrightText: 2026 AdvanceRetro
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// AdvanceRetro: modo integrado do PS3 (veja AdvanceRetro.h). Escrito com ajuda de IA (AI-assisted).
+
+#include "stdafx.h"
+#include "AdvanceRetro.h"
+#include "rpcs3_version.h"
+#include "rpcs3qt/gui_application.h"
+
+#include "Emu/System.h"
+#include "Emu/system_config.h"
+#include "Emu/system_progress.hpp"
+#include "Input/pad_thread.h"
+#include "util/logs.hpp"
+
+#include <QCloseEvent>
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QObject>
+#include <QString>
+#include <QTimer>
+#include <QWindow>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
+
+LOG_CHANNEL(ar_log, "AdvanceRetro");
+
+extern atomic_t<bool> g_user_asked_for_screenshot;
+extern atomic_t<bool> g_disable_frame_limit;
+
+namespace
+{
+	constexpr size_t MAX_LINE = 4096;
+	constexpr int PROTOCOL_VERSION = 1; // do canal do PS3 (o "emu" do hello diz de quem é)
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// Canal local: o app é o servidor, nós somos o cliente. Leitura numa thread própria, escrita de qualquer thread.
+	// ---------------------------------------------------------------------------------------------------------------
+	class Transport
+	{
+	public:
+		~Transport() { Close(); }
+
+		bool Open(const std::string& address)
+		{
+#ifdef _WIN32
+			static constexpr std::string_view prefix = "\\\\.\\pipe\\advanceretro-";
+			if (address.size() <= prefix.size() || address.compare(0, prefix.size(), prefix) != 0 || address.size() > 200)
+				return false;
+			const std::wstring wide = QString::fromStdString(address).toStdWString();
+			for (int attempt = 0; attempt < 2; attempt++)
+			{
+				m_pipe = CreateFileW(wide.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+				if (m_pipe != INVALID_HANDLE_VALUE)
+					break;
+				if (GetLastError() != ERROR_PIPE_BUSY || !WaitNamedPipeW(wide.c_str(), 2000))
+					return false;
+			}
+			if (m_pipe == INVALID_HANDLE_VALUE)
+				return false;
+			m_read_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+			m_write_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+			m_cancel_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+			if (!m_read_event || !m_write_event || !m_cancel_event)
+			{
+				Close();
+				return false;
+			}
+			return true;
+#else
+			static constexpr std::string_view marker = "advanceretro-";
+			if (address.empty() || address.front() != '/' || address.find(marker) == std::string::npos)
+				return false;
+			sockaddr_un sa = {};
+			if (address.size() >= sizeof(sa.sun_path))
+				return false;
+			sa.sun_family = AF_UNIX;
+			std::memcpy(sa.sun_path, address.c_str(), address.size());
+			m_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+			if (m_fd < 0)
+				return false;
+			fcntl(m_fd, F_SETFD, FD_CLOEXEC);
+			if (connect(m_fd, reinterpret_cast<const sockaddr*>(&sa), sizeof(sa)) != 0 || pipe(m_cancel_pipe) != 0)
+			{
+				Close();
+				return false;
+			}
+			return true;
+#endif
+		}
+
+		void Close()
+		{
+#ifdef _WIN32
+			if (m_pipe != INVALID_HANDLE_VALUE)
+				CloseHandle(m_pipe);
+			m_pipe = INVALID_HANDLE_VALUE;
+			for (HANDLE* h : {&m_read_event, &m_write_event, &m_cancel_event})
+			{
+				if (*h)
+					CloseHandle(*h);
+				*h = nullptr;
+			}
+#else
+			if (m_fd >= 0)
+				close(m_fd);
+			m_fd = -1;
+			for (int& fd : m_cancel_pipe)
+			{
+				if (fd >= 0)
+					close(fd);
+				fd = -1;
+			}
+#endif
+		}
+
+		// >0: bytes lidos; 0: o app fechou o canal; -1: erro ou leitura cancelada
+		int Read(char* buf, int size)
+		{
+#ifdef _WIN32
+			for (;;)
+			{
+				OVERLAPPED ov = {};
+				ov.hEvent = m_read_event;
+				ResetEvent(m_read_event);
+				DWORD got = 0;
+				if (!ReadFile(m_pipe, buf, static_cast<DWORD>(size), nullptr, &ov))
+				{
+					const DWORD err = GetLastError();
+					if (err == ERROR_BROKEN_PIPE)
+						return 0;
+					if (err != ERROR_IO_PENDING)
+						return -1;
+					const HANDLE waits[2] = {m_read_event, m_cancel_event};
+					if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0)
+					{
+						CancelIoEx(m_pipe, &ov);
+						GetOverlappedResult(m_pipe, &ov, &got, TRUE);
+						return -1;
+					}
+				}
+				if (!GetOverlappedResult(m_pipe, &ov, &got, FALSE))
+					return (GetLastError() == ERROR_BROKEN_PIPE) ? 0 : -1;
+				if (got > 0)
+					return static_cast<int>(got);
+			}
+#else
+			for (;;)
+			{
+				pollfd fds[2] = {{m_fd, POLLIN, 0}, {m_cancel_pipe[0], POLLIN, 0}};
+				if (poll(fds, 2, -1) < 0)
+				{
+					if (errno == EINTR)
+						continue;
+					return -1;
+				}
+				if (fds[1].revents)
+					return -1;
+				const ssize_t got = recv(m_fd, buf, static_cast<size_t>(size), 0);
+				if (got < 0 && errno == EINTR)
+					continue;
+				return (got < 0) ? -1 : static_cast<int>(got);
+			}
+#endif
+		}
+
+		void CancelRead()
+		{
+#ifdef _WIN32
+			if (m_cancel_event)
+				SetEvent(m_cancel_event);
+#else
+			if (m_cancel_pipe[1] >= 0)
+			{
+				const char b = 1;
+				[[maybe_unused]] const ssize_t ignored = write(m_cancel_pipe[1], &b, 1);
+			}
+#endif
+		}
+
+		bool Write(std::string_view data)
+		{
+			std::unique_lock lock(m_write_mutex);
+			size_t off = 0;
+			while (off < data.size())
+			{
+#ifdef _WIN32
+				if (m_pipe == INVALID_HANDLE_VALUE)
+					return false;
+				OVERLAPPED ov = {};
+				ov.hEvent = m_write_event;
+				ResetEvent(m_write_event);
+				DWORD written = 0;
+				if (!WriteFile(m_pipe, data.data() + off, static_cast<DWORD>(data.size() - off), nullptr, &ov) &&
+					GetLastError() != ERROR_IO_PENDING)
+					return false;
+				if (!GetOverlappedResult(m_pipe, &ov, &written, TRUE))
+					return false;
+				off += written;
+#else
+				if (m_fd < 0)
+					return false;
+#ifdef MSG_NOSIGNAL
+				const ssize_t written = send(m_fd, data.data() + off, data.size() - off, MSG_NOSIGNAL);
+#else
+				const ssize_t written = send(m_fd, data.data() + off, data.size() - off, 0);
+#endif
+				if (written < 0)
+				{
+					if (errno == EINTR)
+						continue;
+					return false;
+				}
+				off += static_cast<size_t>(written);
+#endif
+			}
+			return true;
+		}
+
+	private:
+#ifdef _WIN32
+		HANDLE m_pipe = INVALID_HANDLE_VALUE;
+		HANDLE m_read_event = nullptr;
+		HANDLE m_write_event = nullptr;
+		HANDLE m_cancel_event = nullptr;
+#else
+		int m_fd = -1;
+		int m_cancel_pipe[2] = {-1, -1};
+#endif
+		std::mutex m_write_mutex;
+	};
+
+	struct State
+	{
+		std::string address;
+		quintptr parent = 0;
+		bool requested = false;
+
+		Transport transport;
+		std::thread reader;
+		std::atomic_bool connected{false};
+		std::atomic_bool shutting_down{false};
+		std::atomic<u32> frames{0};
+
+		QObject* context = nullptr; // vive na thread da interface: os comandos rodam nela
+		QTimer* perf_timer = nullptr;
+		QWindow* window = nullptr;
+		QWindow* foreign_parent = nullptr;
+
+		std::chrono::steady_clock::time_point last_perf;
+		std::string last_progress;
+		bool stopping = false; // o app pediu para sair
+		bool restarting = false; // o app pediu para reiniciar
+		bool drawn = false; // o jogo já mostrou o primeiro quadro
+		bool have_bounds = false;
+		bool hidden = false;
+		bool hide_cursor = false;
+		int bx = 0, by = 0, bw = 1, bh = 1; // pixels físicos, relativos à área do app
+	};
+
+	State s_state;
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// JSON (só o que mandamos: textos curtos, números e booleanos)
+	// ---------------------------------------------------------------------------------------------------------------
+	std::string JsonString(std::string_view v)
+	{
+		std::string out;
+		out.reserve(v.size() + 2);
+		out.push_back('"');
+		for (const char ch : v)
+		{
+			const unsigned char c = static_cast<unsigned char>(ch);
+			switch (c)
+			{
+				case '"': out += "\\\""; break;
+				case '\\': out += "\\\\"; break;
+				case '\n': out += "\\n"; break;
+				case '\r': out += "\\r"; break;
+				case '\t': out += "\\t"; break;
+				default:
+					if (c < 0x20)
+					{
+						char esc[8];
+						std::snprintf(esc, sizeof(esc), "\\u%04x", c);
+						out += esc;
+					}
+					else
+					{
+						out.push_back(ch);
+					}
+					break;
+			}
+		}
+		out.push_back('"');
+		return out;
+	}
+
+	// sem printf: no Windows em português ele escreveria a vírgula no lugar do ponto, e o app recusaria a linha
+	std::string JsonNumber(double v)
+	{
+		if (!std::isfinite(v) || v < 0.0 || v > 1e9)
+			v = 0.0;
+		const u64 cents = static_cast<u64>(std::llround(v * 100.0));
+		const std::string frac = std::to_string(cents % 100);
+		return std::to_string(cents / 100) + (frac.size() < 2 ? ".0" : ".") + frac;
+	}
+
+	void Send(const std::string& json)
+	{
+		if (!s_state.connected.load(std::memory_order_acquire))
+			return;
+		if (json.size() + 1 > MAX_LINE)
+			return;
+		std::string line = json;
+		line.push_back('\n');
+		if (!s_state.transport.Write(line))
+			s_state.connected.store(false, std::memory_order_release);
+	}
+
+	void SendAck(std::string_view cmd) { Send("{\"ev\":\"ack\",\"cmd\":" + JsonString(cmd) + "}"); }
+
+	void SendError(std::string_view cmd, std::string_view message)
+	{
+		// o comando volta sem caracteres estranhos e curto (o app mostra só um resumo)
+		std::string safe;
+		for (const char c : cmd.substr(0, 32))
+			safe.push_back((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' ? c : '?');
+		Send("{\"ev\":\"error\",\"cmd\":" + JsonString(safe) + ",\"message\":" + JsonString(message.substr(0, 200)) + "}");
+	}
+
+	void SendState(const char* state)
+	{
+		std::string id = Emu.GetTitleID();
+		// só o código do jogo (ex.: BLUS30443); qualquer outra coisa vai vazia
+		if (id.size() > 16 || !std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'; }))
+			id.clear();
+		Send(std::string("{\"ev\":\"state\",\"state\":\"") + state + "\",\"game\":" + JsonString(id) + "}");
+	}
+
+	// corta em no máximo `max` bytes sem partir uma letra acentuada no meio
+	std::string Shorten(std::string text, size_t max)
+	{
+		if (text.size() <= max)
+			return text;
+		while (max > 0 && (static_cast<unsigned char>(text[max]) & 0xC0) == 0x80)
+			max--;
+		text.resize(max);
+		return text;
+	}
+
+	// a cada segundo: quadros por segundo e, enquanto o RPCS3 prepara o jogo (na primeira vez leva minutos), o andamento
+	void Tick()
+	{
+		const auto now = std::chrono::steady_clock::now();
+		const double seconds = std::chrono::duration<double>(now - s_state.last_perf).count();
+		s_state.last_perf = now;
+		const u32 frames = s_state.frames.exchange(0);
+
+		const std::string text = Shorten(g_progr_text, 200);
+		const u32 total = g_progr_ptotal, done = g_progr_pdone;
+		const std::string progress = text.empty() ? std::string() : "{\"ev\":\"progress\",\"text\":" + JsonString(text) +
+			",\"done\":" + std::to_string(std::min(done, total)) + ",\"total\":" + std::to_string(total) + "}";
+		if (progress != s_state.last_progress)
+		{
+			s_state.last_progress = progress;
+			Send(progress.empty() ? "{\"ev\":\"progress\",\"text\":\"\",\"done\":0,\"total\":0}" : progress);
+		}
+
+		if (Emu.IsRunning() && s_state.drawn && seconds > 0.2)
+			Send("{\"ev\":\"perf\",\"fps\":" + JsonNumber(frames / seconds) + ",\"vps\":" + std::to_string(g_cfg.video.vblank_rate.get()) + "}");
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// Comandos do app (validados aqui de novo, mesmo que o app já valide)
+	// ---------------------------------------------------------------------------------------------------------------
+	std::optional<int> ParseInt(std::string_view s, int min, int max)
+	{
+		if (s.empty() || s.size() > 6)
+			return std::nullopt;
+		bool neg = false;
+		size_t i = 0;
+		if (s[0] == '-')
+		{
+			neg = true;
+			i = 1;
+			if (s.size() == 1)
+				return std::nullopt;
+		}
+		int v = 0;
+		for (; i < s.size(); i++)
+		{
+			if (s[i] < '0' || s[i] > '9')
+				return std::nullopt;
+			v = v * 10 + (s[i] - '0');
+		}
+		if (neg)
+			v = -v;
+		if (v < min || v > max)
+			return std::nullopt;
+		return v;
+	}
+
+	std::vector<std::string_view> SplitWords(std::string_view line)
+	{
+		std::vector<std::string_view> words;
+		size_t i = 0;
+		while (i < line.size() && words.size() < 8)
+		{
+			while (i < line.size() && line[i] == ' ')
+				i++;
+			const size_t start = i;
+			while (i < line.size() && line[i] != ' ')
+				i++;
+			if (i > start)
+				words.push_back(line.substr(start, i - start));
+		}
+		return words;
+	}
+
+	void ApplyBounds()
+	{
+		QWindow* window = s_state.window;
+		if (!window || !s_state.have_bounds || !AdvanceRetro::IsEmbedded())
+			return;
+#ifdef _WIN32
+		// o app manda pixels físicos: vão direto para o Windows, sem arredondar pela escala da tela. HWND_TOP: ao mudar de
+		// tamanho, o Chromium do app põe a janela invisível dele por cima da nossa, e os cliques no jogo iriam para o app
+		if (SetWindowPos(reinterpret_cast<HWND>(window->winId()), HWND_TOP, s_state.bx, s_state.by, s_state.bw, s_state.bh,
+				SWP_NOOWNERZORDER | SWP_NOACTIVATE))
+			return;
+#endif
+		// fora do Windows a janela filha usa pixels lógicos do Qt
+		const qreal dpr = std::max<qreal>(window->devicePixelRatio(), 0.25);
+		const auto logical = [dpr](int v) { return static_cast<int>(std::lround(v / dpr)); };
+		window->setGeometry(logical(s_state.bx), logical(s_state.by), std::max(1, logical(s_state.bw)), std::max(1, logical(s_state.bh)));
+	}
+
+	void ApplyCursor()
+	{
+		if (s_state.window && AdvanceRetro::IsEmbedded())
+			s_state.window->setCursor(s_state.hide_cursor ? Qt::BlankCursor : Qt::ArrowCursor);
+	}
+
+	// a janela aparece quando o jogo já tem imagem, o app já disse o lugar dela e o menu do app não está aberto
+	void ShowIfReady()
+	{
+		if (!s_state.window || !s_state.drawn || !s_state.have_bounds || s_state.hidden)
+			return;
+		ApplyBounds();
+		s_state.window->show();
+		ApplyBounds(); // o Qt recoloca a janela ao mostrar
+		s_state.window->requestActivate();
+	}
+
+	void QuitApp()
+	{
+		// quit() pede às janelas; se alguma segurar, exit() sai de vez
+		QTimer::singleShot(1500, qApp, []() { QCoreApplication::exit(0); });
+		QCoreApplication::quit();
+	}
+
+	void StopGame()
+	{
+		if (s_state.stopping)
+			return;
+		s_state.stopping = true;
+		s_state.restarting = false;
+		if (Emu.IsStopped())
+		{
+			QuitApp();
+			return;
+		}
+		// parado no menu de pausa, o jogo não responde ao pedido de sair: volta a rodar para poder fechar os arquivos dele
+		if (Emu.IsPaused())
+			Emu.Resume();
+		Emu.GracefulShutdown(true, true); // sem interface, o RPCS3 fecha o programa quando o jogo termina
+	}
+
+	struct Setting
+	{
+		std::string_view key;
+		int min, max;
+		void (*apply)(int);
+	};
+
+	// todas podem mudar com o jogo aberto (são "dynamic" na configuração do RPCS3)
+	const Setting SETTINGS[] = {
+		{"scale", 25, 800, [](int v) { g_cfg.video.resolution_scale_percent.set(v); }},
+		{"volume", 0, 100, [](int v) { g_cfg.audio.volume.set(v); }},
+		{"vsync", 0, 1, [](int v) { g_cfg.video.vsync.set(v ? vsync_mode::full : vsync_mode::off); }},
+		{"stretch", 0, 1, [](int v) { g_cfg.video.stretch_to_display_area.set(v != 0); }},
+		{"upscaler", 0, 2, [](int v) { g_cfg.video.output_scaling.set(v == 0 ? output_scaling_mode::nearest : v == 1 ? output_scaling_mode::bilinear : output_scaling_mode::fsr); }},
+		{"sharpen", 0, 100, [](int v) { g_cfg.video.rcas_sharpening_intensity.set(v); }},
+		{"show_fps", 0, 1, [](int v) { g_cfg.video.perf_overlay.enabled.set(v != 0); }},
+		{"cursor", 0, 1, [](int v) { s_state.hide_cursor = (v == 0); ApplyCursor(); }},
+	};
+
+	void HandleCommand(const std::string& line)
+	{
+		const std::vector<std::string_view> w = SplitWords(line);
+		if (w.empty())
+			return;
+		const std::string_view cmd = w[0];
+		const size_t n = w.size();
+
+		if (n == 1 && cmd == "pause")
+		{
+			// "false": sem o aviso de "aperte para continuar" do RPCS3, porque o menu é o do app
+			if (Emu.IsPaused() || Emu.Pause(false, false))
+				SendAck(cmd);
+			else
+				SendError(cmd, "o jogo ainda não começou");
+		}
+		else if (n == 1 && cmd == "resume")
+		{
+			Emu.Resume();
+			SendAck(cmd);
+		}
+		else if (n == 1 && cmd == "stop")
+		{
+			SendAck(cmd);
+			StopGame();
+		}
+		else if (n == 1 && cmd == "reset")
+		{
+			if (Emu.IsStopped())
+			{
+				SendError(cmd, "nenhum jogo aberto");
+				return;
+			}
+			SendAck(cmd);
+			s_state.restarting = true;
+			if (Emu.IsPaused())
+				Emu.Resume();
+			Emu.Restart();
+			// se o jogo não voltar, não deixa um programa vazio aberto atrás do app
+			QTimer::singleShot(20000, s_state.context, []() {
+				if (!s_state.restarting)
+					return;
+				s_state.restarting = false;
+				if (Emu.IsStopped())
+				{
+					AdvanceRetro::ReportError("O jogo não abriu de novo.");
+					QuitApp();
+				}
+			});
+		}
+		else if (n == 1 && (cmd == "show" || cmd == "hide"))
+		{
+			s_state.hidden = (cmd == "hide");
+			if (s_state.hidden && s_state.window && AdvanceRetro::IsEmbedded())
+			{
+				// as teclas apertadas vão ser soltas na janela do app: sem isto, ficariam presas no jogo na volta
+				QEvent lost(QEvent::FocusOut);
+				QCoreApplication::sendEvent(s_state.window, &lost);
+				s_state.window->hide();
+			}
+			else if (!s_state.hidden)
+			{
+				ShowIfReady();
+			}
+			SendAck(cmd);
+		}
+		else if (n == 1 && cmd == "ping")
+		{
+			SendAck(cmd);
+		}
+		else if (n == 1 && cmd == "screenshot")
+		{
+			g_user_asked_for_screenshot = true;
+			SendAck(cmd);
+		}
+		else if (n == 5 && cmd == "bounds")
+		{
+			const auto x = ParseInt(w[1], -16384, 16384), y = ParseInt(w[2], -16384, 16384);
+			const auto width = ParseInt(w[3], 1, 16384), height = ParseInt(w[4], 1, 16384);
+			if (!x || !y || !width || !height)
+			{
+				SendError(cmd, "posição inválida");
+				return;
+			}
+			s_state.bx = *x;
+			s_state.by = *y;
+			s_state.bw = *width;
+			s_state.bh = *height;
+			const bool first = !s_state.have_bounds;
+			s_state.have_bounds = true;
+			ApplyBounds();
+			if (first)
+				ShowIfReady();
+			SendAck(cmd);
+		}
+		else if (n == 3 && cmd == "set" && w[1] == "speed")
+		{
+			// o RPCS3 não deixa o jogo mais lento; só tira o limite de quadros
+			if (w[2] != "0" && w[2] != "100")
+			{
+				SendError(cmd, "valor fora do limite");
+				return;
+			}
+			g_disable_frame_limit = (w[2] == "0");
+			SendAck(cmd);
+		}
+		else if (n == 3 && cmd == "set")
+		{
+			const auto it = std::find_if(std::begin(SETTINGS), std::end(SETTINGS), [&](const Setting& s) { return s.key == w[1]; });
+			if (it == std::end(SETTINGS))
+			{
+				SendError(cmd, "configuração desconhecida");
+				return;
+			}
+			const auto value = ParseInt(w[2], it->min, it->max);
+			if (!value)
+			{
+				SendError(cmd, "valor fora do limite");
+				return;
+			}
+			it->apply(*value);
+			SendAck(cmd);
+		}
+		else
+		{
+			SendError(cmd, "comando desconhecido");
+		}
+	}
+
+	// o app fechou o canal (ou caiu): fecha o jogo, e o programa sai sozinho depois disso
+	void OnChannelLost()
+	{
+		if (s_state.shutting_down.load())
+			return;
+		ar_log.warning("O canal com o app fechou; encerrando o jogo.");
+		s_state.connected.store(false, std::memory_order_release);
+		StopGame();
+	}
+
+	void ReaderThread()
+	{
+		std::string buffer;
+		char chunk[1024];
+		for (;;)
+		{
+			const int got = s_state.transport.Read(chunk, sizeof(chunk));
+			if (got <= 0)
+				break;
+			buffer.append(chunk, static_cast<size_t>(got));
+			size_t pos;
+			bool bad = false;
+			while ((pos = buffer.find('\n')) != std::string::npos)
+			{
+				std::string line = buffer.substr(0, pos);
+				buffer.erase(0, pos + 1);
+				if (!line.empty() && line.back() == '\r')
+					line.pop_back();
+				if (line.size() > MAX_LINE)
+				{
+					bad = true;
+					break;
+				}
+				if (line.empty())
+					continue;
+				QMetaObject::invokeMethod(s_state.context, [line = std::move(line)]() { HandleCommand(line); }, Qt::QueuedConnection);
+			}
+			if (bad || buffer.size() > MAX_LINE)
+			{
+				ar_log.error("Linha grande demais no canal; fechando.");
+				break;
+			}
+		}
+		if (!s_state.shutting_down.load())
+			QMetaObject::invokeMethod(s_state.context, []() { OnChannelLost(); }, Qt::QueuedConnection);
+	}
+}
+
+void AdvanceRetro::TakeArguments(int& argc, char** argv)
+{
+	int out = 1;
+	for (int i = 1; i < argc; i++)
+	{
+		const std::string_view arg = argv[i];
+		if (arg == "--ar-ipc" && i + 1 < argc)
+		{
+			s_state.address = argv[++i];
+			s_state.requested = !s_state.address.empty();
+		}
+		else if (arg == "--ar-parent" && i + 1 < argc)
+		{
+			bool ok = false;
+			const qulonglong handle = QString::fromLatin1(argv[++i]).toULongLong(&ok, 10);
+			s_state.parent = ok ? static_cast<quintptr>(handle) : 0;
+		}
+		else
+		{
+			argv[out++] = argv[i];
+		}
+	}
+	if (out < argc)
+	{
+		argc = out;
+		argv[argc] = nullptr;
+	}
+}
+
+bool AdvanceRetro::IsActive()
+{
+	return s_state.requested;
+}
+
+bool AdvanceRetro::IsEmbedded()
+{
+	return s_state.requested && s_state.parent != 0;
+}
+
+void AdvanceRetro::Start(gui_application* app)
+{
+	if (!s_state.requested || s_state.connected.load() || !app)
+		return;
+
+	// a senha vem do ambiente e sai dele logo depois (não passa para outros programas abertos pelo RPCS3)
+	const QByteArray token = qgetenv("AR_IPC_TOKEN");
+	qunsetenv("AR_IPC_TOKEN");
+	if (token.isEmpty() || token.size() > 128 || !s_state.transport.Open(s_state.address))
+	{
+		ar_log.error("Não foi possível conectar ao app; seguindo na janela do RPCS3.");
+		s_state.requested = false;
+		return;
+	}
+
+	s_state.context = new QObject(app);
+	QGuiApplication::setQuitOnLastWindowClosed(false); // ao reiniciar, a janela do jogo fecha e abre de novo: isso não é sair
+	s_state.connected.store(true, std::memory_order_release);
+	Send("{\"ev\":\"hello\",\"token\":" + JsonString(token.toStdString()) + ",\"emu\":\"rpcs3\",\"version\":" +
+		 JsonString(Shorten(rpcs3::get_version().to_string(), 60)) + ",\"embedded\":" + (IsEmbedded() ? "true" : "false") +
+		 ",\"proto\":" + std::to_string(PROTOCOL_VERSION) + "}");
+
+	QObject::connect(app, &gui_application::OnEmulatorReady, s_state.context, []() { SendState("starting"); });
+	QObject::connect(app, &gui_application::OnEmulatorRun, s_state.context, [](bool) {
+		s_state.restarting = false;
+		SendState("running");
+	});
+	QObject::connect(app, &gui_application::OnEmulatorResume, s_state.context, [](bool) { SendState("running"); });
+	QObject::connect(app, &gui_application::OnEmulatorPause, s_state.context, []() { SendState("paused"); });
+	QObject::connect(app, &gui_application::OnEmulatorStop, s_state.context, []() { SendState("uninitialized"); });
+	QObject::connect(app, &QCoreApplication::aboutToQuit, s_state.context, []() { Shutdown(); });
+
+	s_state.last_perf = std::chrono::steady_clock::now();
+	s_state.perf_timer = new QTimer(s_state.context);
+	s_state.perf_timer->setInterval(1000);
+	QObject::connect(s_state.perf_timer, &QTimer::timeout, s_state.context, []() { Tick(); });
+	s_state.perf_timer->start();
+
+	s_state.reader = std::thread(ReaderThread);
+	ar_log.success("Modo integrado ligado%s.", IsEmbedded() ? " (dentro da janela do app)" : "");
+}
+
+void AdvanceRetro::Shutdown()
+{
+	if (s_state.shutting_down.exchange(true) || !s_state.context)
+		return;
+	Send("{\"ev\":\"bye\"}");
+	s_state.connected.store(false, std::memory_order_release);
+	s_state.transport.CancelRead();
+	if (s_state.reader.joinable())
+		s_state.reader.join();
+	s_state.transport.Close();
+	s_state.perf_timer->stop();
+	s_state.context->deleteLater(); // leva junto o timer e as conexões (estamos dentro de um aviso dele)
+	s_state.context = nullptr;
+}
+
+bool AdvanceRetro::IsRestarting()
+{
+	return s_state.restarting;
+}
+
+void AdvanceRetro::AttachDisplay(QWindow* window)
+{
+	if (!window || !IsEmbedded() || !s_state.context)
+		return;
+	s_state.window = window;
+	s_state.drawn = false; // aparece no primeiro quadro
+	QObject::connect(window, &QObject::destroyed, s_state.context, [window]() {
+		if (s_state.window == window)
+			s_state.window = nullptr;
+	});
+
+	// a janela do app vira a "mãe" da janela do jogo; o Qt não toma posse dela (não fecha nem apaga a janela do app)
+	if (!s_state.foreign_parent)
+		s_state.foreign_parent = QWindow::fromWinId(static_cast<WId>(s_state.parent));
+	if (!s_state.foreign_parent)
+	{
+		ar_log.error("Janela do app inválida; o jogo abre na janela do RPCS3.");
+		s_state.parent = 0;
+		return;
+	}
+	window->setMinimumSize(QSize(1, 1));
+	window->setFlags(window->flags() | Qt::FramelessWindowHint);
+	window->setParent(s_state.foreign_parent);
+	// sem create() aqui: no Vulkan a janela já existe, e no OpenGL o RPCS3 escolhe o formato antes de criar
+	ApplyBounds();
+	ApplyCursor();
+}
+
+bool AdvanceRetro::ShowDisplay()
+{
+	if (!IsEmbedded())
+		return false;
+	s_state.drawn = true;
+	ShowIfReady();
+	return true;
+}
+
+void AdvanceRetro::CountFrame()
+{
+	s_state.frames.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool AdvanceRetro::HandleEvent(QEvent* event)
+{
+	if (!IsActive() || !event || !s_state.connected.load())
+		return false;
+	const auto send_key = [](int number) { Send("{\"ev\":\"key\",\"key\":\"F" + std::to_string(number) + "\"}"); };
+	switch (event->type())
+	{
+	case QEvent::KeyPress:
+	case QEvent::KeyRelease:
+	{
+		// Esc (menu do app) e F1 a F12 (sair, tela cheia...) vão para o app; as outras teclas são do jogo
+		const QKeyEvent* key = static_cast<QKeyEvent*>(event);
+		const bool function_key = key->key() >= Qt::Key_F1 && key->key() <= Qt::Key_F12;
+		if (key->key() != Qt::Key_Escape && !function_key)
+			return false;
+		if (event->type() == QEvent::KeyPress && !key->isAutoRepeat())
+		{
+			if (function_key)
+				send_key(key->key() - Qt::Key_F1 + 1);
+			else
+				Send("{\"ev\":\"escape\"}");
+		}
+		return true;
+	}
+	case QEvent::MouseButtonDblClick:
+	{
+		if (!IsEmbedded() || static_cast<QMouseEvent*>(event)->button() != Qt::LeftButton)
+			return false;
+		send_key(11); // clique duplo: tela cheia do app
+		return true;
+	}
+	case QEvent::Close:
+	{
+		if (!IsEmbedded() || s_state.stopping)
+			return false;
+		send_key(10); // Alt+F4 no jogo: quem decide é o app
+		static_cast<QCloseEvent*>(event)->ignore();
+		return true;
+	}
+	default:
+		return false;
+	}
+}
+
+bool AdvanceRetro::ReportError(std::string_view text)
+{
+	if (!IsActive())
+		return false;
+	// só a primeira parte: o RPCS3 junta memória, data e versão depois de uma linha em branco
+	std::string first(text.substr(0, text.find("\n\nThread id")));
+	const QString clean = QString::fromStdString(first).simplified();
+	ar_log.error("Erro mandado ao app: %s", clean.toStdString());
+	Send("{\"ev\":\"error\",\"cmd\":\"aviso\",\"message\":" + JsonString(Shorten(clean.toStdString(), 180)) + "}");
+	return true;
+}
