@@ -8,6 +8,9 @@ on:
       compilacao:
         description: Só testar o emulador de uma compilação que já terminou (número da execução)
         default: ''
+      aviso:
+        description: Fechar o aviso de versão não oficial (compilações antigas)
+        default: ''
   push:
     branches: [principal]
     paths: [BASE, aplicar.py, "src/**", "teste/**", ".github/workflows/windows.yml"]
@@ -160,6 +163,7 @@ jobs:
       - name: Testar
         env:
           FONTE: ${{ github.workspace }}\rpcs3
+          AVISO: ${{ inputs.aviso }}
         run: |
           falhou=0
           roda() { # nome, programa, modo

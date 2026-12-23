@@ -26,6 +26,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms)), foto = n => {
   if (!WIN) return execFileSync('import', ['-window', 'root', arq]);
   try { execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${arq}')`], { timeout: 60000 }); } catch (e) { console.log('    sem foto', n); }
 };
+// Windows: as janelas que existem dentro da do app (classe, visível, lugar), para entender uma foto sem o jogo
+const janelas = pai => {
+  if (!WIN) return;
+  try {
+    console.log(execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices; public class J { public delegate bool F(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, F f, IntPtr l); [DllImport("user32.dll")] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); public struct R { public int a, b, c, d; } [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i); public static void V(IntPtr p) { EnumChildWindows(p, (h, l) => { var s = new StringBuilder(200); GetClassName(h, s, 200); R r; GetWindowRect(h, out r); Console.WriteLine("    janela " + h + " " + s + " visivel=" + IsWindowVisible(h) + " " + r.a + "," + r.b + "," + r.c + "," + r.d + " estilo=" + GetWindowLong(h, -16).ToString("x")); return true; }, IntPtr.Zero); } }'; [J]::V([IntPtr]${pai})`], { timeout: 60000 }).toString().trimEnd());
+  } catch (e) { console.log('    sem lista de janelas'); }
+};
 const evs = []; let ruins = 0; const ok = (n, c, i = '') => { if (!c) ruins++; console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' ? ' :: ' + i : '')); };
 const ate = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const r = await f(); if (r) return r; await sleep(150); } return null; };
 app.disableHardwareAcceleration();
@@ -44,7 +51,9 @@ app.whenReady().then(async () => {
   let saiu = null; p.on('exit', (c, g) => { saiu = [c, g].join(); console.log('    saiu', saiu); });
   const raw = l => s.raw(l), ack = async l => { const n = evs.length; raw(l); const c = l.split(' ')[0]; const r = await ate(() => evs.slice(n).find(e => (e.ev === 'ack' || e.ev === 'error') && e.cmd === c)); return r ? r.ev + (r.message ? ':' + r.message : '') : 'nada'; };
   const h = await Promise.race([s.ready.catch(e => 'erro ' + e), sleep(60000).then(() => 'tempo')]); ok('hello', h && h.emu === 'rpcs3', JSON.stringify(h));
-  ok('bounds', (await ack('bounds 0 60 1000 580')) === 'ack'); ok('jogo rodando', await ate(() => evs.find(e => e.ev === 'state' && e.state === 'running'), 30000)); ok('quadros', await ate(() => evs.find(e => e.ev === 'perf' && e.fps > 5), 120000), JSON.stringify(evs.filter(e => e.ev === 'perf').slice(-1)[0])); await sleep(1500); foto('1-cubo');
+  ok('bounds', (await ack('bounds 0 60 1000 580')) === 'ack'); ok('jogo rodando', await ate(() => evs.find(e => e.ev === 'state' && e.state === 'running'), 30000)); ok('quadros', await ate(() => evs.find(e => e.ev === 'perf' && e.fps > 5), 120000), JSON.stringify(evs.filter(e => e.ev === 'perf').slice(-1)[0])); await sleep(1500);
+  if (process.env.AVISO) { try { execFileSync('powershell', ['-NoProfile', '-Command', `$w = New-Object -ComObject WScript.Shell; [void]$w.AppActivate('Experimental Build Warning'); Start-Sleep 1; $w.SendKeys('%y')`], { timeout: 60000 }); } catch {} await sleep(2500); }
+  foto('1-cubo'); janelas(parent);
   if (process.env.MODO) {
   const modo = process.env.MODO;
   if (modo === 'teclas') {

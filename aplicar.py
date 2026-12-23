@@ -34,6 +34,10 @@ GANCHOS = [
     # sem a janela de boas-vindas: ela ficaria na frente do jogo, e o app já explica o que falta
     ('rpcs3/rpcs3qt/gui_application.cpp', '	if (m_gui_settings->GetValue(gui::ib_show_welcome).toBool())\n',
      '	if (!AdvanceRetro::IsActive() && m_gui_settings->GetValue(gui::ib_show_welcome).toBool())\n'),
+    # nem o aviso de que não é a versão oficial, em inglês e na frente do jogo: o app diz de onde o PS3 dele vem. Aberto por
+    # fora do app, o aviso continua
+    ('rpcs3/rpcs3qt/gui_application.cpp', '	if (!rpcs3::is_release_build() && !rpcs3::is_local_build())\n	{\n		steps->push_back',
+     '	if (!AdvanceRetro::IsActive() && !rpcs3::is_release_build() && !rpcs3::is_local_build())\n	{\n		steps->push_back'),
     ('rpcs3/rpcs3qt/gui_application.cpp', '		// Close rpcs3 if closed in no-gui mode\n',
      '		if (!force_quit && AdvanceRetro::IsRestarting())\n		{\n			return false;\n		}\n\n		// Close rpcs3 if closed in no-gui mode\n'),
     # jogo que não fecha: sem a janela de pergunta, espera mais 10 segundos e fecha
