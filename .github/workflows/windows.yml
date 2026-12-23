@@ -176,10 +176,10 @@ jobs:
             taskkill //F //IM rpcs3.exe > /dev/null 2>&1 || true
           }
           if [ -n "${{ inputs.janela }}" ]; then # só as fotos, com jeitos diferentes de compor a janela do app
-            COM_PLACA=1 roda camada gs_gcm_tetris.elf camada
-            COM_PLACA=1 SEM_RECORTE=1 roda camada-inteira gs_gcm_tetris.elf camada
-            COM_PLACA=1 COMUTADORES='disable-direct-composition' roda camada-sem-composicao gs_gcm_tetris.elf camada
-            roda camada-sem-placa gs_gcm_tetris.elf camada
+            COM_PLACA=1 DESLOCA=600 roda camada-deslocada gs_gcm_tetris.elf camada
+            COM_PLACA=1 COMUTADORES='nada' EM_CAMADAS=1 roda camada-propria-comum gs_gcm_tetris.elf camada
+            COM_PLACA=1 EM_CAMADAS=1 roda camada-propria gs_gcm_tetris.elf camada
+            COM_PLACA=1 SEM_MAE=1 roda camada-sem-mae gs_gcm_tetris.elf camada
             exit 0
           fi
           roda tetris gs_gcm_tetris.elf ''
