@@ -142,7 +142,7 @@ jobs:
           # a máquina não tem placa de vídeo: Vulkan pelo processador (lavapipe, do Mesa) e o carregador oficial. Só no teste
           gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa && 7z x -y -omesa mesa/*.7z x64 > /dev/null && ls mesa/x64 | grep -i lvp
           curl -sSfL -o vk.zip https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip && 7z x -y -ovk vk.zip > /dev/null
-          cp "$(find vk -path '*x64*' -name vulkan-1.dll | head -1)" emulador/
+          cp "$(find vk -path '*x64*' -name vulkan-1.dll | head -1)" /c/Windows/System32/ # é onde o driver de vídeo põe; ao lado do programa o RPCS3 recusa
           reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/mesa/x64/lvp_icd.x86_64.json")" //t REG_DWORD //d 0 //f
       - name: O programa abre sozinho
         shell: pwsh
