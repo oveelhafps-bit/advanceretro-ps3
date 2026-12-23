@@ -17,7 +17,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: windows
+  group: windows-${{ inputs.compilacao || 'nova' }}
   cancel-in-progress: true
 
 defaults:
