@@ -26,6 +26,7 @@
 #include <QRegularExpression>
 #include <QString>
 #include <QTimer>
+#include <QTranslator>
 #include <QWindow>
 
 #include <algorithm>
@@ -38,6 +39,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #ifdef _WIN32
@@ -60,7 +62,8 @@ extern std::string g_input_config_override;
 namespace
 {
 	constexpr size_t MAX_LINE = 4096;
-	constexpr int PROTOCOL_VERSION = 1; // do canal do PS3 (o "emu" do hello diz de quem é)
+	// do canal do PS3 (o "emu" do hello diz de quem é). 2: botões escolhidos no app (AdvanceRetro-botoes.txt) e botão PS
+	constexpr int PROTOCOL_VERSION = 2;
 
 	// ---------------------------------------------------------------------------------------------------------------
 	// Canal local: o app é o servidor, nós somos o cliente. Leitura numa thread própria, escrita de qualquer thread.
@@ -750,6 +753,137 @@ namespace
 	}
 }
 
+namespace
+{
+	// Textos que aparecem por cima do jogo (salvar, carregar, teclado, troféus): o RPCS3 só os traz em inglês
+	const std::unordered_map<std::string_view, const char*> TEXTS = {
+		{"You have earned a bronze trophy.\n%0", "Você ganhou um troféu de bronze.\n%0"},
+		{"You have earned a silver trophy.\n%0", "Você ganhou um troféu de prata.\n%0"},
+		{"You have earned a gold trophy.\n%0", "Você ganhou um troféu de ouro.\n%0"},
+		{"You have earned a platinum trophy.\n%0", "Você ganhou o troféu de platina!\n%0"},
+		{"Precompiling shader interpreter variants.\nPlease wait...", "Preparando os efeitos de vídeo.\nAguarde..."},
+		{"Shader Compilation", "Efeitos de vídeo"},
+		{"Compiling PPU Modules", "Preparando o jogo"},
+		{"Yes", "Sim"},
+		{"No", "Não"},
+		{"Back", "Voltar"},
+		{"Hold to skip", "Segure para pular"},
+		{"Save Dialog", "Jogos salvos"},
+		{"Delete Save", "Apagar jogo salvo"},
+		{"Load Save", "Carregar jogo salvo"},
+		{"Save", "Salvar"},
+		{"Enter", "Confirmar"},
+		{"Space", "Espaço"},
+		{"Backspace", "Apagar"},
+		{"[Enter Text]", "[Digite o texto]"},
+		{"[Enter Password]", "[Digite a senha]"},
+		{"Select media", "Escolher arquivo"},
+		{"Select photo to import", "Escolher a foto"},
+		{"No media found.", "Nenhum arquivo encontrado."},
+		{"Deny", "Recusar"},
+		{"ERROR: Game data is corrupted. The application will continue.", "ERRO: os dados do jogo estão danificados. O jogo vai continuar."},
+		{"ERROR: HDD boot game is corrupted. The application will continue.", "ERRO: o jogo instalado está danificado. O jogo vai continuar."},
+		{"ERROR: Game data is corrupted. The application will be terminated.", "ERRO: os dados do jogo estão danificados. O jogo vai fechar."},
+		{"ERROR: HDD boot game is corrupted. The application will be terminated.", "ERRO: o jogo instalado está danificado. O jogo vai fechar."},
+		{"ERROR: Not enough available space. The application will continue.\nSpace needed: %0 KB", "ERRO: falta espaço no disco. O jogo vai continuar.\nEspaço necessário: %0 KB"},
+		{"ERROR: Not enough available space. The application will be terminated.\nSpace needed: %0 KB", "ERRO: falta espaço no disco. O jogo vai fechar.\nEspaço necessário: %0 KB"},
+		{"Directory name: %0", "Pasta: %0"},
+		{"There has been an error!\n\nPlease remove the game data for this title.", "Aconteceu um erro!\n\nApague os dados instalados deste jogo."},
+		{"There has been an error!\n\nPlease reinstall the HDD boot game.", "Aconteceu um erro!\n\nInstale o jogo de novo."},
+		{"Not enough space to create HDD boot game.\nSpace Needed: %0 KB", "Falta espaço para instalar o jogo.\nEspaço necessário: %0 KB"},
+		{"HDD boot game %0 is corrupt!", "O jogo instalado %0 está danificado!"},
+		{"HDD boot game %0 could not be found!", "O jogo instalado %0 não foi encontrado!"},
+		{"Error: %0", "Erro: %0"},
+		{"Not enough space to create game data.\nSpace Needed: %0 KB", "Falta espaço para os dados do jogo.\nEspaço necessário: %0 KB"},
+		{"The game data in %0 is corrupt!", "Os dados do jogo em %0 estão danificados!"},
+		{"The game data in %0 could not be found!", "Os dados do jogo em %0 não foram encontrados!"},
+		{"An error has occurred.\n(%0)", "Aconteceu um erro.\n(%0)"},
+		{"No space left on device.\n(%0)", "O disco está cheio.\n(%0)"},
+		{"The file does not exist.\n(%0)", "O arquivo não existe.\n(%0)"},
+		{"On Screen Keyboard", "Teclado virtual"},
+		{"Error - Save data corrupted", "Erro: o jogo salvo está danificado"},
+		{"Error - Failed to save or load", "Erro: não foi possível salvar ou carregar"},
+		{"Error - Save data cannot be found", "Erro: o jogo salvo não foi encontrado"},
+		{"Error - Insufficient free space\n\nSpace needed: %0 KB", "Erro: falta espaço no disco\n\nEspaço necessário: %0 KB"},
+		{"There is no saved data.", "Nenhum jogo salvo."},
+		{"New Saved Data", "Novo jogo salvo"},
+		{"Select to create a new entry", "Escolha para criar um novo"},
+		{"Do you want to save this data?", "Quer salvar?"},
+		{"Do you really want to delete this data?\n\n%0", "Quer mesmo apagar?\n\n%0"},
+		{"Successfully removed data!\n\n%0", "Apagado!\n\n%0"},
+		{"Delete this data?\n\n%0", "Apagar?\n\n%0"},
+		{"Do you want to save this data?\n\n%0", "Quer salvar?\n\n%0"},
+		{"Load this data?\n\n%0", "Carregar?\n\n%0"},
+		{"Do you want to overwrite the saved data?\n\n%0", "Quer salvar por cima deste?\n\n%0"},
+		{"Saving...", "Salvando..."},
+		{"Loading...", "Carregando..."},
+		{"Progress:", "Andamento:"},
+		{"Progress: analyzing...", "Andamento: analisando..."},
+		{"remaining", "restantes"},
+		{"done", "pronto"},
+		{"file", "arquivo"},
+		{"module", "parte"},
+		{"of", "de"},
+		{"Please wait", "Aguarde"},
+		{"Stopping. Please wait...", "Fechando. Aguarde..."},
+		{"Scanning PPU Executable...", "Lendo o jogo..."},
+		{"Analyzing PPU Executable...", "Analisando o jogo..."},
+		{"Scanning PPU Modules...", "Lendo o jogo..."},
+		{"Loading PPU Modules...", "Carregando o jogo..."},
+		{"Compiling PPU Modules...", "Preparando o jogo..."},
+		{"Linking PPU Modules...", "Preparando o jogo..."},
+		{"Applying PPU Code...", "Preparando o jogo..."},
+		{"Building SPU Cache...", "Preparando o jogo..."},
+		{"Resuming...!", "Continuando..."},
+		{"The PS3 application has likely crashed, you can close it.", "O jogo parece ter travado. Pode sair dele pelo menu (Esc)."},
+		{"Audio muted", "Som desligado"},
+		{"Audio unmuted", "Som ligado"},
+	};
+
+	class PortugueseTexts final : public QTranslator
+	{
+	public:
+		using QTranslator::QTranslator;
+		bool isEmpty() const override { return false; }
+		QString translate(const char* context, const char* text, const char*, int) const override
+		{
+			if (!context || !text || std::string_view(context) != "localized_emu")
+				return {};
+			const auto it = TEXTS.find(text);
+			return it == TEXTS.end() ? QString() : QString::fromUtf8(it->second);
+		}
+	};
+
+	// Botões escolhidos no app: uma linha por botão, "key|Cross|X" (teclado) ou "pad|Cross|South" (controle). O app grava o
+	// arquivo; aqui só entra o que é um botão do PS3 e um nome curto
+	std::string ChosenButtons(std::string_view kind)
+	{
+		static constexpr std::string_view BUTTONS[] = {"Left Stick Left", "Left Stick Down", "Left Stick Right", "Left Stick Up", "Right Stick Left", "Right Stick Down",
+			"Right Stick Right", "Right Stick Up", "Start", "Select", "Square", "Cross", "Circle", "Triangle", "Left", "Down", "Right", "Up", "R1", "R2", "R3", "L1", "L2", "L3"};
+		std::string out;
+		const fs::file file(rpcs3::utils::get_input_config_root() + "AdvanceRetro-botoes.txt", fs::read);
+		if (!file || file.size() > 8192)
+			return out;
+		const std::string text = file.to_string();
+		for (size_t pos = 0; pos < text.size();)
+		{
+			const size_t end = std::min(text.find('\n', pos), text.size());
+			std::string_view line(text.data() + pos, end - pos);
+			pos = end + 1;
+			if (!line.empty() && line.back() == '\r')
+				line.remove_suffix(1);
+			const size_t a = line.find('|'), b = a == umax ? a : line.find('|', a + 1);
+			if (b == umax || line.substr(0, a) != kind)
+				continue;
+			const std::string_view button = line.substr(a + 1, b - a - 1), name = line.substr(b + 1);
+			if (name.size() > 40 || std::find(std::begin(BUTTONS), std::end(BUTTONS), button) == std::end(BUTTONS))
+				continue;
+			out += "    " + std::string(button) + ": " + JsonString(name) + "\n";
+		}
+		return out;
+	}
+}
+
 void AdvanceRetro::TakeArguments(int& argc, char** argv)
 {
 	int out = 1;
@@ -802,6 +936,7 @@ void AdvanceRetro::Start(gui_application* app)
 	}
 
 	s_state.context = new QObject(app);
+	QCoreApplication::installTranslator(new PortugueseTexts(app));
 	QGuiApplication::setQuitOnLastWindowClosed(false); // ao reiniciar, a janela do jogo fecha e abre de novo: isso não é sair
 
 	QObject::connect(app, &gui_application::OnEmulatorReady, s_state.context, []() { SendState("starting"); });
@@ -859,15 +994,16 @@ void AdvanceRetro::PreparePads()
 		{
 			if (device.is_buddy_only || players >= 4)
 				continue;
-			yml += fmt::format("Player %d Input:\n  Handler: SDL\n  Device: %s\n", ++players, JsonString(device.name));
+			// só o botão PS chama o menu: de fábrica, Select + Start juntos também chamavam, e essa combinação é do app
+			yml += fmt::format("Player %d Input:\n  Handler: SDL\n  Device: %s\n  Config:\n    PS Button: Guide\n", ++players, JsonString(device.name)) + ChosenButtons("pad");
 		}
 	}
 #endif
 	// o teclado é do jogador 1: sozinho ou junto com o controle dele
 	if (players == 0)
-		yml += "Player 1 Input:\n  Handler: Keyboard\n  Device: Keyboard\n";
+		yml += "Player 1 Input:\n  Handler: Keyboard\n  Device: Keyboard\n  Config:\n    PS Button: \"\"\n" + ChosenButtons("key");
 	else
-		yml += fmt::format("Player 7 Input:\n  Handler: Keyboard\n  Device: Keyboard\n  Config:\n    Device Class Type: %d\n", static_cast<u32>(CELL_PAD_FAKE_TYPE_COPILOT_1));
+		yml += fmt::format("Player 7 Input:\n  Handler: Keyboard\n  Device: Keyboard\n  Config:\n    PS Button: \"\"\n    Device Class Type: %d\n", static_cast<u32>(CELL_PAD_FAKE_TYPE_COPILOT_1)) + ChosenButtons("key");
 
 	if (!fs::create_path(dir) && fs::g_tls_error != fs::error::exist)
 		return;
@@ -876,6 +1012,14 @@ void AdvanceRetro::PreparePads()
 		g_input_config_override = "AdvanceRetro";
 		ar_log.notice("Controles ligados: %d", players);
 	}
+}
+
+bool AdvanceRetro::PressPsButton()
+{
+	if (!IsActive() || !s_state.connected.load())
+		return false;
+	Send("{\"ev\":\"escape\"}"); // o mesmo que o Esc: abre o menu do app
+	return true;
 }
 
 bool AdvanceRetro::IsRestarting()

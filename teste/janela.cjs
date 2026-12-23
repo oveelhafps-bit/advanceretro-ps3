@@ -43,6 +43,9 @@ app.whenReady().then(async () => {
   const libs = [...fs.readFileSync(path.join(FONTE, 'rpcs3', 'Emu', 'Cell', 'lv2', 'sys_prx.cpp'), 'utf8').matchAll(/\{ "([\w.+-]+\.sprx)", \d+ \}/g)].map(m => m[1]);
   fs.writeFileSync(path.join(CFG, 'config.yml'), 'Core:\n' + (WIN ? '' : '  PPU Decoder: Interpreter (static)\n') + '  Libraries Control:\n' + libs.map(l => `    - ${l}:hle\n`).join('')
     + 'Video:\n  Renderer: Vulkan\n  Shader Mode: Legacy Recompiler (single-threaded)\nAudio:\n  Renderer: "Null"\n');
+  // botões escolhidos no app: o emulador lê este arquivo e monta os controles dele (linhas erradas não entram)
+  const BOT = path.join(CFG, 'input_configs', 'AdvanceRetro-botoes.txt'), PADS = path.join(CFG, 'input_configs', 'global', 'AdvanceRetro.yml');
+  fs.mkdirSync(path.dirname(BOT), { recursive: true }); fs.writeFileSync(BOT, 'key|Cross|K\nkey|Right|Space\nkey|Circle|Comma\nkey|PS Button|P\nkey|Square|a"b\\c\r\nlixo\npad|Cross|South\n');
   const w = new BrowserWindow({ x: 0, y: 0, width: 1000, height: 640, frame: false }); await w.loadURL('data:text/html,<body style="background:%23304070;color:white;font:20px sans-serif">Barra do app</body>');
   const s = createSession({ onEvent: e => { evs.push(e); if (e.ev !== 'perf' && e.ev !== 'ack') console.log('   ', JSON.stringify(e)); }, onClose: r => console.log('    canal fechou', r) });
   const parent = w.getNativeWindowHandle().readUInt32LE(0); console.log('janela', parent, s.address);
@@ -66,8 +69,12 @@ app.whenReady().then(async () => {
       for (const j of execFileSync('xdotool', ['search', '--pid', String(p.pid)]).toString().trim().split('\n')) { try { execFileSync('xdotool', ['windowfocus', j], { stdio: 'ignore' }); } catch {} }
       execFileSync('xdotool', ['key', k]);
     };
+    const yml = () => { try { return fs.readFileSync(PADS, 'utf8'); } catch { return ''; } };
+    ok('botões do app nos controles', /^    Right: "Space"\r?$/m.test(yml()) && /^    Circle: "Comma"\r?$/m.test(yml()) && /^    Square: "a\\"b\\\\c"\r?$/m.test(yml()) && !/PS Button: "?P/.test(yml()), yml().replace(/\s+/g, ' '));
     clica(1); await sleep(800);
     for (const [k, f] of [['Escape', e => e.ev === 'escape'], ['F3', e => e.key === 'F3'], ['F11', e => e.key === 'F11']]) { const n = evs.length; tecla(k); ok('tecla ' + k + ' chega ao app', await ate(() => evs.slice(n).find(f), 3000)); }
+    // trocados com o jogo aberto
+    fs.writeFileSync(BOT, 'key|Cross|Q\n'); ok('troca os botões na hora', (await ack('pads')) === 'ack' && await ate(() => /^    Cross: "Q"\r?$/m.test(yml()) && !/Space/.test(yml()), 3000));
     const n = evs.length; clica(2); ok('clique duplo vale F11', await ate(() => evs.slice(n).find(e => e.key === 'F11'), 3000)); foto('7-teclas');
   }
   // uma janela transparente por cima do jogo, recortada em volta de um painel, como a do app (música, FPS, speedrun)

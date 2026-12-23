@@ -62,6 +62,9 @@ GANCHOS = [
     # controles
     ('rpcs3/Input/pad_thread.cpp', '#include "pad_thread.h"\n', '#include "pad_thread.h"\n#include "../AdvanceRetro.h"\n'),
     ('rpcs3/Input/pad_thread.cpp', '	g_cfg_input_configs.load();\n', '	g_cfg_input_configs.load();\n	AdvanceRetro::PreparePads();\n'),
+    ('rpcs3/Input/pad_thread.cpp', '			{\n				open_home_menu();\n', '			{\n				if (!AdvanceRetro::PressPsButton())\n					open_home_menu();\n'),
+    # na configuração, a vírgula separa as teclas: sem um nome, ela mesma não podia ser escolhida
+    ('rpcs3/Input/keyboard_pad_handler.cpp', '	if (keyName == "Alt") return Qt::Key_Alt;\n', '	if (keyName == "Comma") return Qt::Key_Comma; // AdvanceRetro\n	if (keyName == "Alt") return Qt::Key_Alt;\n'),
     # janela do jogo com imagem própria dentro da do app: o Windows só deixa se o programa disser que conhece o Windows 8 ou mais novo
     ('rpcs3/rpcs3.manifest', '</assembly>', '''  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>

@@ -51,6 +51,9 @@ namespace AdvanceRetro
 	// Quem já configurou os controles pelo próprio RPCS3 fica como está
 	void PreparePads();
 
+	// Botão PS do controle: quem abre o menu é o app. Devolve false fora do modo integrado (aí abre o do RPCS3)
+	bool PressPsButton();
+
 	// A janela do jogo foi criada: vira filha da janela do app e segue os comandos de posição
 	void AttachDisplay(QWindow* window);
 

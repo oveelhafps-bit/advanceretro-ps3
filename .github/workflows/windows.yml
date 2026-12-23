@@ -99,7 +99,7 @@ jobs:
           rm -rf bin/test
           # o emulador leva junto as nossas mudanças e a licença (GPL-2.0)
           mkdir -p bin/codigo-advanceretro && cp -r ../ar/{BASE,aplicar.py,src,README.md,LICENSE} bin/codigo-advanceretro/
-          printf '{ "emu": "rpcs3", "proto": 1, "base": "%s", "commit": "%s", "codigo": "https://github.com/%s/tree/%s" }\n' "$AVVER" "$(cat ../ar/BASE)" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > bin/advanceretro-integrado.json
+          printf '{ "emu": "rpcs3", "proto": 2, "base": "%s", "commit": "%s", "codigo": "https://github.com/%s/tree/%s" }\n' "$AVVER" "$(cat ../ar/BASE)" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > bin/advanceretro-integrado.json
           cat bin/advanceretro-integrado.json; ls -la bin; sha256sum bin/rpcs3.exe
       - uses: actions/upload-artifact@v4
         with:
