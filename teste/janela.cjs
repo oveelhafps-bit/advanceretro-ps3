@@ -74,6 +74,16 @@ app.whenReady().then(async () => {
     for (const [k, f] of [['Escape', e => e.ev === 'escape'], ['F3', e => e.key === 'F3'], ['F11', e => e.key === 'F11']]) { const n = evs.length; tecla(k); ok('tecla ' + k + ' chega ao app', await ate(() => evs.slice(n).find(f), 3000)); }
     const n = evs.length; clica(2); ok('clique duplo vale F11', await ate(() => evs.slice(n).find(e => e.key === 'F11'), 3000)); foto('7-teclas');
   }
+  // uma janela transparente por cima do jogo, recortada em volta de um painel, como a do app (música, FPS, speedrun)
+  if (modo === 'camada') {
+    const cor = async n => { foto(n); await sleep(200); const { nativeImage } = require('electron'), i = nativeImage.createFromPath(path.join(SAIDA, n + '.png')), L = i.getSize().width, b = i.toBitmap(), k = (400 * L + 500) * 4; return [b[k + 2], b[k + 1], b[k]].join(); };
+    const cinza = c => c.split(',').every(v => Math.abs(v - 170) < 8); let c = await cor('c0-antes'); ok('jogo antes da camada', cinza(c), c);
+    const f = new BrowserWindow({ parent: w, x: 0, y: 60, width: 1000, height: 580, show: false, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, thickFrame: false, roundedCorners: false, focusable: false, skipTaskbar: true, resizable: false });
+    await f.loadURL('data:text/html,<body style="margin:0;background:transparent"><div style="position:absolute;left:12px;top:12px;width:90px;height:40px;background:%23222;color:%235e8">60 FPS</div>');
+    if (process.env.SEM_RECORTE !== '1') f.setShape([{ x: 12, y: 12, width: 90, height: 40 }]); f.showInactive(); await sleep(2500); c = await cor('c1-com'); ok('jogo em volta da camada', cinza(c), c); janelas(parent);
+    f.setShape([]); await sleep(1500); c = await cor('c2-sem-recorte'); ok('com a camada inteira, sem recorte', cinza(c), c);
+    f.hide(); await sleep(1500); c = await cor('c3-depois'); ok('jogo depois da camada', cinza(c), c);
+  }
   if (modo === 'pausado') { await ack('pause'); await ack('hide'); }
   if (modo === 'queda') { s.close(); ok('app caiu: o emulador fecha sozinho', await ate(() => saiu !== null, 15000), saiu); }
   else ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 15000), saiu);
