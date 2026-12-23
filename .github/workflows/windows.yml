@@ -146,6 +146,9 @@ jobs:
           roda teclas gs_gcm_tetris.elf teclas
           roda pausado gs_gcm_tetris.elf pausado
           roda queda gs_gcm_tetris.elf queda
+          # instalar o firmware sem janela: com um arquivo ruim, sai sem erro fatal e sem deixar nada aberto
+          echo "== firmware"; head -c 31457280 /dev/zero > ruim.pup
+          timeout 60 copia-cubo/rpcs3.exe --headless --installfw "$(cygpath -w "$PWD/ruim.pup")" && echo "OK    sai sozinho" || { echo "FALHA saída $?"; falhou=1; }
           exit $falhou
       - uses: actions/upload-artifact@v4
         if: always()

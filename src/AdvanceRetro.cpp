@@ -11,6 +11,9 @@
 #include "Emu/System.h"
 #include "Emu/system_config.h"
 #include "Emu/system_progress.hpp"
+#include "Emu/system_utils.hpp"
+#include "Emu/Io/PadHandler.h"
+#include "Emu/Io/pad_config.h"
 #include "Input/pad_thread.h"
 #include "util/logs.hpp"
 
@@ -51,6 +54,7 @@ LOG_CHANNEL(ar_log, "AdvanceRetro");
 
 extern atomic_t<bool> g_user_asked_for_screenshot;
 extern atomic_t<bool> g_disable_frame_limit;
+extern std::string g_input_config_override;
 
 namespace
 {
@@ -520,6 +524,17 @@ namespace
 		{"cursor", 0, 1, [](int v) { s_state.hide_cursor = (v == 0); ApplyCursor(); }},
 	};
 
+	// o que o app já mudou neste jogo (-1: nada). Ao reiniciar, o RPCS3 lê a configuração do disco de novo e isso se perderia
+	int s_chosen[std::size(SETTINGS)];
+	const bool s_chosen_ready = (std::fill(std::begin(s_chosen), std::end(s_chosen), -1), true);
+
+	void ReapplySettings()
+	{
+		for (size_t i = 0; i < std::size(SETTINGS); i++)
+			if (s_chosen_ready && s_chosen[i] >= 0)
+				SETTINGS[i].apply(s_chosen[i]);
+	}
+
 	void HandleCommand(const std::string& line)
 	{
 		const std::vector<std::string_view> w = SplitWords(line);
@@ -555,6 +570,7 @@ namespace
 			}
 			SendAck(cmd);
 			s_state.restarting = true;
+			s_state.drawn = false; // o contador de quadros só volta com a imagem do jogo novo
 			if (Emu.IsPaused())
 				Emu.Resume();
 			Emu.Restart();
@@ -588,6 +604,11 @@ namespace
 		}
 		else if (n == 1 && cmd == "ping")
 		{
+			SendAck(cmd);
+		}
+		else if (n == 1 && cmd == "pads")
+		{
+			pad::reset(Emu.GetTitleID());
 			SendAck(cmd);
 		}
 		else if (n == 1 && cmd == "screenshot")
@@ -641,6 +662,7 @@ namespace
 				return;
 			}
 			it->apply(*value);
+			s_chosen[it - std::begin(SETTINGS)] = *value;
 			SendAck(cmd);
 		}
 		else
@@ -760,6 +782,8 @@ void AdvanceRetro::Start(gui_application* app)
 
 	QObject::connect(app, &gui_application::OnEmulatorReady, s_state.context, []() { SendState("starting"); });
 	QObject::connect(app, &gui_application::OnEmulatorRun, s_state.context, [](bool) {
+		if (s_state.restarting)
+			ReapplySettings();
 		s_state.restarting = false;
 		SendState("running");
 	});
@@ -791,6 +815,43 @@ void AdvanceRetro::Shutdown()
 	s_state.perf_timer->stop();
 	s_state.context->deleteLater(); // leva junto o timer e as conexões (estamos dentro de um aviso dele)
 	s_state.context = nullptr;
+}
+
+void AdvanceRetro::PreparePads()
+{
+	if (!IsActive())
+		return;
+	const std::string dir = rpcs3::utils::get_input_config_dir();
+	if (fs::is_file(dir + g_cfg_input_configs.default_config + ".yml"))
+		return;
+
+	std::string yml;
+	u32 players = 0;
+#ifdef HAVE_SDL3
+	// Xbox, DualShock 4, DualSense, Switch Pro e outros, por USB ou Bluetooth, na ordem em que o sistema mostra
+	if (const std::shared_ptr<PadHandlerBase> sdl = pad_thread::GetHandler(pad_handler::sdl); sdl && sdl->Init())
+	{
+		for (const pad_list_entry& device : sdl->list_devices())
+		{
+			if (device.is_buddy_only || players >= 4)
+				continue;
+			yml += fmt::format("Player %d Input:\n  Handler: SDL\n  Device: %s\n", ++players, JsonString(device.name));
+		}
+	}
+#endif
+	// o teclado é do jogador 1: sozinho ou junto com o controle dele
+	if (players == 0)
+		yml += "Player 1 Input:\n  Handler: Keyboard\n  Device: Keyboard\n";
+	else
+		yml += fmt::format("Player 7 Input:\n  Handler: Keyboard\n  Device: Keyboard\n  Config:\n    Device Class Type: %d\n", static_cast<u32>(CELL_PAD_FAKE_TYPE_COPILOT_1));
+
+	if (!fs::create_path(dir) && fs::g_tls_error != fs::error::exist)
+		return;
+	if (fs::write_file(dir + "AdvanceRetro.yml", fs::rewrite, yml))
+	{
+		g_input_config_override = "AdvanceRetro";
+		ar_log.notice("Controles ligados: %d", players);
+	}
 }
 
 bool AdvanceRetro::IsRestarting()

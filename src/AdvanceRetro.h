@@ -13,6 +13,7 @@
 //   app → emulador: pause | resume | stop | reset | show | hide | ping | screenshot | bounds X Y W H
 //                   | set scale 25..800 (resolução em %, 100 = a do PS3) | set volume 0..100 | set vsync 0|1
 //                   | set stretch 0|1 (estica a imagem) | set upscaler 0..2 (vizinho mais próximo, bilinear, FSR) | set sharpen 0..100
+//                   | pads (confere de novo os controles ligados)
 //                   | set show_fps 0|1 | set speed 0|100 (0 = sem limite) | set cursor 0|1 (seta do mouse)
 //   emulador → app: JSON por linha: hello, state (com o código do jogo), perf, progress (preparando o jogo), escape,
 //                   key (F1 a F12), ack, error, bye
@@ -45,6 +46,10 @@ namespace AdvanceRetro
 
 	// O jogo está reiniciando: ele encerra sozinho no meio do caminho, e o RPCS3 não pode fechar o programa por isso
 	bool IsRestarting();
+
+	// Antes de o RPCS3 ler a configuração dos controles: usa os que estiverem ligados, sem a pessoa precisar configurar.
+	// Quem já configurou os controles pelo próprio RPCS3 fica como está
+	void PreparePads();
 
 	// A janela do jogo foi criada: vira filha da janela do app e segue os comandos de posição
 	void AttachDisplay(QWindow* window);

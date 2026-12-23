@@ -24,6 +24,9 @@ GANCHOS = [
     ('rpcs3/rpcs3.cpp', '	std::string buf;\n\n	if (!s_is_error_launch)\n',
      '	if (!s_is_error_launch && AdvanceRetro::ReportError(_text))\n	{\n#ifdef _WIN32\n		ExitProcess(1);\n#else\n		std::_Exit(1);\n#endif\n	}\n\n'
      '	std::string buf;\n\n	if (!s_is_error_launch)\n'),
+    # instalar o firmware sem janela (--headless --installfw): o RPCS3 terminava com um erro fatal na saída
+    ('rpcs3/rpcs3.cpp', '				main_window::InstallPackages(nullptr, {parser.value(installpkg_option)});\n			}\n\n			return 0;\n',
+     '				main_window::InstallPackages(nullptr, {parser.value(installpkg_option)});\n			}\n\n			Emu.Quit(true);\n			return 0;\n'),
     # janela do jogo
     ('rpcs3/rpcs3qt/gui_application.cpp', '#include "gui_application.h"\n', '#include "gui_application.h"\n#include "../AdvanceRetro.h"\n'),
     ('rpcs3/rpcs3qt/gui_application.cpp', '	m_game_window = frame;\n	ensure(m_game_window);\n',
@@ -52,6 +55,9 @@ GANCHOS = [
      'bool gs_frame::event(QEvent* ev)\n{\n	if (AdvanceRetro::HandleEvent(ev))\n	{\n		return true;\n	}\n\n'),
     ('rpcs3/rpcs3qt/gs_frame.cpp', '		if (m_gui_settings->GetValue(gui::ib_confirm_exit).toBool())\n',
      '		if (!AdvanceRetro::IsActive() && m_gui_settings->GetValue(gui::ib_confirm_exit).toBool())\n'),
+    # controles
+    ('rpcs3/Input/pad_thread.cpp', '#include "pad_thread.h"\n', '#include "pad_thread.h"\n#include "../AdvanceRetro.h"\n'),
+    ('rpcs3/Input/pad_thread.cpp', '	g_cfg_input_configs.load();\n', '	g_cfg_input_configs.load();\n	AdvanceRetro::PreparePads();\n'),
     # arquivos de compilação
     ('rpcs3/rpcs3.vcxproj', '    <ClCompile Include="main_application.cpp" />\n',
      '    <ClCompile Include="main_application.cpp" />\n    <ClCompile Include="AdvanceRetro.cpp" />\n'),

@@ -68,7 +68,7 @@ app.whenReady().then(async () => {
     ok('pausa', (await ack('pause')) === 'ack' && await ate(() => evs.at(-1).state === 'paused' || evs.find(e => e.state === 'paused'))); ok('esconde', (await ack('hide')) === 'ack'); await sleep(500); foto('2-escondido');
     ok('volta', (await ack('show')) === 'ack' && (await ack('resume')) === 'ack'); await sleep(900); foto('3-volta');
     ok('muda de tamanho', (await ack('bounds 100 100 640 400')) === 'ack'); await sleep(1200); foto('4-tamanho');
-    for (const l of ['set scale 200', 'set volume 30', 'set stretch 1', 'set upscaler 2', 'set sharpen 80', 'set speed 0', 'set speed 100', 'set show_fps 1', 'set cursor 0', 'set cursor 1', 'ping', 'screenshot']) { const r = await ack(l); ok(l, r === 'ack', r); }
+    for (const l of ['set scale 200', 'set volume 30', 'set stretch 1', 'set upscaler 2', 'set sharpen 80', 'set speed 0', 'set speed 100', 'set show_fps 1', 'set cursor 0', 'set cursor 1', 'ping', 'pads', 'screenshot']) { const r = await ack(l); ok(l, r === 'ack', r); }
     await sleep(1500); foto('5-ajustes'); for (const l of ['set scale 900', 'set speed 50', 'set nada 1', 'xyz', 'bounds a b c d']) { const r = await ack(l); ok('recusa ' + l, r.startsWith('error'), r); }
     const n = evs.length; ok('reinicia', (await ack('reset')) === 'ack' && await ate(() => evs.slice(n).find(e => e.state === 'running'), 20000)); await sleep(2500); foto('6-reinicio'); ok('continua com quadros', await ate(() => evs.slice(-6).find(e => e.ev === 'perf' && e.fps > 5), 9000));
     ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 15000), saiu);
