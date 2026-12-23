@@ -4,12 +4,17 @@ name: Windows
 # no commit de BASE), e testa o resultado num Windows em português, sem firmware da Sony e sem jogo de ninguém.
 on:
   workflow_dispatch:
+    inputs:
+      compilacao:
+        description: Só testar o emulador de uma compilação que já terminou (número da execução)
+        default: ''
   push:
     branches: [principal]
     paths: [BASE, aplicar.py, "src/**", "teste/**", ".github/workflows/windows.yml"]
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows
@@ -22,6 +27,7 @@ defaults:
 jobs:
   compilar:
     name: Compilar
+    if: ${{ !inputs.compilacao }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 240
     env:
@@ -104,6 +110,7 @@ jobs:
   testar:
     name: Testar no Windows
     needs: compilar
+    if: ${{ !cancelled() && (needs.compilar.result == 'success' || inputs.compilacao) }}
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -122,14 +129,21 @@ jobs:
         with:
           name: AdvanceRetro-PS3
           path: emulador
+          run-id: ${{ inputs.compilacao || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Electron, programas de teste e vídeo por software
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -e
           mkdir el && (cd el && npm init -y > /dev/null && npm i --no-audit --no-fund electron@44.9.3 && node node_modules/electron/install.js)
-          git clone -q --depth 1 --filter=blob:none --no-checkout https://github.com/RPCS3/rpcs3 rpcs3
-          cd rpcs3 && git fetch -q --depth 1 origin "$(cat ../ar/BASE)" && git checkout -q FETCH_HEAD -- bin/test rpcs3/Emu/Cell/lv2/sys_prx.cpp && cd ..
-          # a máquina não tem placa de vídeo: usa o Vulkan por software que vem no Electron (só no teste)
-          D=el/node_modules/electron/dist; ls $D/*vulkan* $D/*swiftshader* && cp $D/vulkan-1.dll emulador/
-          reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/$D/vk_swiftshader_icd.json")" //t REG_DWORD //d 0 //f
+          git init -q rpcs3 && cd rpcs3 && git remote add origin https://github.com/RPCS3/rpcs3
+          git fetch -q --depth 1 origin "$(cat ../ar/BASE)" && git checkout -q FETCH_HEAD -- bin/test rpcs3/Emu/Cell/lv2/sys_prx.cpp && ls bin/test && cd ..
+          # a máquina não tem placa de vídeo: Vulkan pelo processador (lavapipe, do Mesa) e o carregador oficial. Só no teste
+          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa && 7z x -y -omesa mesa/*.7z x64 > /dev/null && ls mesa/x64 | grep -i lvp
+          curl -sSfL -o vk.zip https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip && 7z x -y -ovk vk.zip > /dev/null
+          cp "$(find vk -path '*x64*' -name vulkan-1.dll | head -1)" emulador/
+          reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/mesa/x64/lvp_icd.x86_64.json")" //t REG_DWORD //d 0 //f
       - name: Testar
         env:
           FONTE: ${{ github.workspace }}\rpcs3
@@ -137,7 +151,7 @@ jobs:
           falhou=0
           roda() { # nome, programa, modo
             cp -r emulador "copia-$1"; echo "== $1"
-            RPCS3="$(cygpath -w "$PWD/copia-$1/rpcs3.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" ELF=$2 MODO=$3 timeout 420 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
+            RPCS3="$(cygpath -w "$PWD/copia-$1/rpcs3.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" ELF=$2 MODO=$3 timeout 300 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
             cp "copia-$1"/log/*.log "copia-$1"/*.log "saida/$1/" 2>/dev/null || true
             taskkill //F //IM rpcs3.exe > /dev/null 2>&1 || true
           }

@@ -29,6 +29,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms)), foto = n => {
 const evs = []; let ruins = 0; const ok = (n, c, i = '') => { if (!c) ruins++; console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' ? ' :: ' + i : '')); };
 const ate = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const r = await f(); if (r) return r; await sleep(150); } return null; };
 app.disableHardwareAcceleration();
+process.on('unhandledRejection', e => { console.log('FALHA', e && e.stack || e); app.exit(1); });
 app.whenReady().then(async () => {
   const CFG = WIN ? path.join(path.dirname(RPCS3), 'config') : path.join(HOME, '.config', 'rpcs3'); fs.mkdirSync(CFG, { recursive: true }); fs.mkdirSync(SAIDA, { recursive: true });
   // sem o firmware da Sony: as bibliotecas do console ficam todas por conta do RPCS3 (serve para os programas de teste, não para jogos)
