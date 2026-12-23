@@ -30,15 +30,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms)), foto = n => {
 const janelas = pai => {
   if (!WIN) return;
   try {
-    console.log(execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices; public class J { public delegate bool F(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, F f, IntPtr l); [DllImport("user32.dll")] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); public struct R { public int a, b, c, d; } [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i); public static void V(IntPtr p) { EnumChildWindows(p, (h, l) => { var s = new StringBuilder(200); GetClassName(h, s, 200); R r; GetWindowRect(h, out r); Console.WriteLine("    janela " + h + " " + s + " visivel=" + IsWindowVisible(h) + " " + r.a + "," + r.b + "," + r.c + "," + r.d + " estilo=" + GetWindowLong(h, -16).ToString("x")); return true; }, IntPtr.Zero); } }'; [J]::V([IntPtr]${pai})`], { timeout: 60000 }).toString().trimEnd());
+    console.log(execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices; public class J { public delegate bool F(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, F f, IntPtr l); [DllImport("user32.dll")] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); public struct R { public int a, b, c, d; } [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i); public static void V(IntPtr p) { Console.WriteLine("    janela do app estilo estendido=" + GetWindowLong(p, -20).ToString("x")); EnumChildWindows(p, (h, l) => { var s = new StringBuilder(200); GetClassName(h, s, 200); R r; GetWindowRect(h, out r); Console.WriteLine("    janela " + h + " " + s + " visivel=" + IsWindowVisible(h) + " " + r.a + "," + r.b + "," + r.c + "," + r.d + " estilo=" + GetWindowLong(h, -16).ToString("x")); return true; }, IntPtr.Zero); } }'; [J]::V([IntPtr]${pai})`], { timeout: 60000 }).toString().trimEnd());
   } catch (e) { console.log('    sem lista de janelas'); }
 };
 const evs = []; let ruins = 0; const ok = (n, c, i = '') => { if (!c) ruins++; console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' ? ' :: ' + i : '')); };
 const ate = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const r = await f(); if (r) return r; await sleep(150); } return null; };
-app.disableHardwareAcceleration();
+if (!process.env.COM_PLACA) app.disableHardwareAcceleration();
 // o Vulkan por software desenha pelo GDI, e isso não aparece dentro de uma janela feita com DirectComposition (a de uma placa
 // de vídeo aparece). Só no teste
-if (WIN) app.commandLine.appendSwitch('disable-direct-composition');
+for (const c of (process.env.COMUTADORES || (WIN ? 'disable-direct-composition' : '')).split(' ').filter(Boolean)) app.commandLine.appendSwitch(...c.split('='));
 process.on('unhandledRejection', e => { console.log('FALHA', e && e.stack || e); app.exit(1); });
 app.whenReady().then(async () => {
   const CFG = WIN ? path.join(path.dirname(RPCS3), 'config') : path.join(HOME, '.config', 'rpcs3'); fs.mkdirSync(CFG, { recursive: true }); fs.mkdirSync(SAIDA, { recursive: true });

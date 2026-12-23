@@ -8,6 +8,9 @@ on:
       compilacao:
         description: Só testar o emulador de uma compilação que já terminou (número da execução)
         default: ''
+      janela:
+        description: Só fotografar, com jeitos diferentes de compor a janela do app
+        default: ''
       aviso:
         description: Fechar o aviso de versão não oficial (compilações antigas)
         default: ''
@@ -172,6 +175,13 @@ jobs:
             cp "copia-$1"/log/*.log "copia-$1"/*.log "saida/$1/" 2>/dev/null || true
             taskkill //F //IM rpcs3.exe > /dev/null 2>&1 || true
           }
+          if [ -n "${{ inputs.janela }}" ]; then # só as fotos, com jeitos diferentes de compor a janela do app
+            COMUTADORES='nada' roda comum gs_gcm_tetris.elf pausado
+            COMUTADORES='nada' COM_PLACA=1 roda comum-placa gs_gcm_tetris.elf pausado
+            COMUTADORES='disable-features=RemoveRedirectionBitmap' COM_PLACA=1 roda sem-remover gs_gcm_tetris.elf pausado
+            COMUTADORES='disable-direct-composition' COM_PLACA=1 roda sem-composicao gs_gcm_tetris.elf pausado
+            exit 0
+          fi
           roda tetris gs_gcm_tetris.elf ''
           roda cubo gs_gcm_cube.elf ''
           roda teclas gs_gcm_tetris.elf teclas
