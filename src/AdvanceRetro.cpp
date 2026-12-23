@@ -23,6 +23,7 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QObject>
+#include <QRegularExpression>
 #include <QString>
 #include <QTimer>
 #include <QWindow>
@@ -671,6 +672,21 @@ namespace
 		}
 	}
 
+	// abre o canal e se identifica
+	bool Connect()
+	{
+		// a senha vem do ambiente e sai dele logo depois (não passa para outros programas abertos pelo RPCS3)
+		const QByteArray token = qgetenv("AR_IPC_TOKEN");
+		qunsetenv("AR_IPC_TOKEN");
+		if (token.isEmpty() || token.size() > 128 || !s_state.transport.Open(s_state.address))
+			return false;
+		s_state.connected.store(true, std::memory_order_release);
+		Send("{\"ev\":\"hello\",\"token\":" + JsonString(token.toStdString()) + ",\"emu\":\"rpcs3\",\"version\":" +
+			 JsonString(Shorten(rpcs3::get_version().to_string(), 60)) + ",\"embedded\":" + (AdvanceRetro::IsEmbedded() ? "true" : "false") +
+			 ",\"proto\":" + std::to_string(PROTOCOL_VERSION) + "}");
+		return true;
+	}
+
 	// o app fechou o canal (ou caiu): fecha o jogo, e o programa sai sozinho depois disso
 	void OnChannelLost()
 	{
@@ -763,10 +779,7 @@ void AdvanceRetro::Start(gui_application* app)
 	if (!s_state.requested || s_state.connected.load() || !app)
 		return;
 
-	// a senha vem do ambiente e sai dele logo depois (não passa para outros programas abertos pelo RPCS3)
-	const QByteArray token = qgetenv("AR_IPC_TOKEN");
-	qunsetenv("AR_IPC_TOKEN");
-	if (token.isEmpty() || token.size() > 128 || !s_state.transport.Open(s_state.address))
+	if (!Connect())
 	{
 		ar_log.error("Não foi possível conectar ao app; seguindo na janela do RPCS3.");
 		s_state.requested = false;
@@ -775,10 +788,6 @@ void AdvanceRetro::Start(gui_application* app)
 
 	s_state.context = new QObject(app);
 	QGuiApplication::setQuitOnLastWindowClosed(false); // ao reiniciar, a janela do jogo fecha e abre de novo: isso não é sair
-	s_state.connected.store(true, std::memory_order_release);
-	Send("{\"ev\":\"hello\",\"token\":" + JsonString(token.toStdString()) + ",\"emu\":\"rpcs3\",\"version\":" +
-		 JsonString(Shorten(rpcs3::get_version().to_string(), 60)) + ",\"embedded\":" + (IsEmbedded() ? "true" : "false") +
-		 ",\"proto\":" + std::to_string(PROTOCOL_VERSION) + "}");
 
 	QObject::connect(app, &gui_application::OnEmulatorReady, s_state.context, []() { SendState("starting"); });
 	QObject::connect(app, &gui_application::OnEmulatorRun, s_state.context, [](bool) {
@@ -949,9 +958,13 @@ bool AdvanceRetro::ReportError(std::string_view text)
 {
 	if (!IsActive())
 		return false;
+	// erro logo ao abrir (falta o Vulkan, por exemplo): o canal ainda não existia
+	if (!s_state.connected.load() && !s_state.context)
+		Connect();
 	// só a primeira parte: o RPCS3 junta memória, data e versão depois de uma linha em branco
 	std::string first(text.substr(0, text.find("\n\nThread id")));
-	const QString clean = QString::fromStdString(first).simplified();
+	// alguns textos vêm em HTML
+	const QString clean = QString::fromStdString(first).replace(QRegularExpression(QStringLiteral("<[^>]*>")), QStringLiteral(" ")).simplified();
 	ar_log.error("Erro mandado ao app: %s", clean.toStdString());
 	Send("{\"ev\":\"error\",\"cmd\":\"aviso\",\"message\":" + JsonString(Shorten(clean.toStdString(), 180)) + "}");
 	return true;
