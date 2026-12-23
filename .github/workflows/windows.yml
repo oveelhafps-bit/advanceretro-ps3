@@ -168,6 +168,8 @@ jobs:
             cp "copia-$1"/log/*.log "copia-$1"/*.log "saida/$1/" 2>/dev/null || true
             taskkill //F //IM rpcs3.exe > /dev/null 2>&1 || true
           }
+          # o app instala só o que o jogo usa: sem os temas e as traduções da janela do RPCS3, que nunca aparece nele
+          rm -rf emulador/GuiConfigs/{light,dark} emulador/GuiConfigs/*.{qss,png,jpg}; find emulador/qt6/translations -name '*.qm' ! -name 'qt_pt_BR.qm' ! -name 'qt_en.qm' -delete
           roda tetris gs_gcm_tetris.elf ''
           roda cubo gs_gcm_cube.elf ''
           roda teclas gs_gcm_tetris.elf teclas
