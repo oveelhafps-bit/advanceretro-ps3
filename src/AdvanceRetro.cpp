@@ -1077,11 +1077,13 @@ void AdvanceRetro::ConnectRemotePads(const std::array<std::shared_ptr<Pad>, CELL
 			pad->m_sensors[2] = AnalogSensor(CELL_PAD_BTN_OFFSET_SENSOR_Z, 0, 0, 0, DEFAULT_MOTION_Z);
 			pad->m_sensors[3] = AnalogSensor(CELL_PAD_BTN_OFFSET_SENSOR_G, 0, 0, 0, DEFAULT_MOTION_G);
 			ar_log.notice("Jogador %d entrou de longe", i + 1);
+			Send("{\"ev\":\"player\",\"player\":" + std::to_string(i + 1) + ",\"on\":true}");
 		}
 		else if (!on && pad->is_connected())
 		{
 			pad->m_port_status &= ~CELL_PAD_STATUS_CONNECTED;
 			pad->m_port_status |= CELL_PAD_STATUS_ASSIGN_CHANGES;
+			Send("{\"ev\":\"player\",\"player\":" + std::to_string(i + 1) + ",\"on\":false}");
 		}
 	}
 }

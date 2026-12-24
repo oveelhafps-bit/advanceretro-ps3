@@ -96,7 +96,8 @@ app.whenReady().then(async () => {
     const aperta = async bits => { raw(`input 1 ${bits} 128 128 128 128`); await sleep(180); raw('input 1 0 128 128 128 128'); await sleep(180); };
     const a = peca('l0'); await aperta(128); const d = peca('l1-direita'); await aperta(64); const e = peca('l2-esquerda'); raw('input 1 off'); const f = peca('l3-solto');
     ok('a peça vai para a direita e volta', a && d && e && d > a + 20 && e < d - 20, JSON.stringify([a, d, e, f]));
-    raw('input 2 1 128 128 128 128'); await sleep(1500); raw('input 2 off'); await sleep(500); raw('input 3 0 0 255 128 128'); await sleep(500); raw('input 3 off');
+    const entrou = (n, on) => ate(() => evs.find(e => e.ev === 'player' && e.player === n && e.on === on), 4000);
+    raw('input 2 1 128 128 128 128'); ok('o jogador 2 entra no console', await entrou(2, true)); raw('input 2 off'); ok('e sai', await entrou(2, false)); raw('input 3 0 0 255 128 128'); ok('o jogador 3 também', await entrou(3, true)); raw('input 3 off');
     for (const l of ['input 5 0 128 128 128 128', 'input 1 70000 128 128 128 128', 'input 1 0 300 0 0 0', 'input 1 0']) { const r = await ack(l); ok('recusa ' + l, r.startsWith('error'), r); }
     const n = evs.length; ok('troca de controles no meio', (await ack('pads')) === 'ack' && await ate(() => evs.slice(n).find(q => q.ev === 'perf' && q.fps > 5), 9000)); foto('l3-fim');
   }

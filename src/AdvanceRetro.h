@@ -18,7 +18,7 @@
 //                   centro em 128; sem resposta) | input JOGADOR off (saiu)
 //                   | set show_fps 0|1 | set speed 0|100 (0 = sem limite) | set cursor 0|1 (seta do mouse)
 //   emulador → app: JSON por linha: hello, state (com o código do jogo), perf, progress (preparando o jogo), escape,
-//                   key (F1 a F12), ack, error, bye
+//                   key (F1 a F12), player (quem joga de longe entrou ou saiu do console), ack, error, bye
 
 #pragma once
 
