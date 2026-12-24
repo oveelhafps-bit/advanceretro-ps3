@@ -105,9 +105,10 @@ app.whenReady().then(async () => {
   else ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 15000), saiu);
   // o registro do RPCS3 só fica inteiro depois que ele fecha (compactado)
   if (modo === 'longe') {
-    await sleep(1500); const z = require('zlib'), D = WIN ? path.join(path.dirname(RPCS3), 'log') : path.join(HOME, '.cache', 'rpcs3');
-    const t = fs.readdirSync(D).filter(f => /^RPCS3\.log/.test(f)).map(f => { const b = fs.readFileSync(path.join(D, f)); try { return (f.endsWith('.gz') ? z.gunzipSync(b, { finishFlush: z.constants.Z_SYNC_FLUSH }) : b).toString(); } catch { return ''; } }).join('\n'), l = (t.match(/Jogador \d entrou de longe/g) || []).join();
-    ok('os jogadores 2 e 3 entraram no console', /Jogador 2/.test(l) && /Jogador 3/.test(l), l || fs.readdirSync(D).join());
+    await sleep(1500); const z = require('zlib'), casa = path.dirname(RPCS3), L = path.join(HOME, '.cache', 'rpcs3');
+    const lista = (WIN ? [casa, path.join(casa, 'cache'), path.join(casa, 'log')] : [L]).flatMap(D => { try { return fs.readdirSync(D).filter(f => /^RPCS3\.(log|buf)/.test(f)).map(f => path.join(D, f)); } catch { return []; } });
+    const t = lista.map(f => { try { const b = fs.readFileSync(f); return (f.endsWith('.gz') ? z.gunzipSync(b, { finishFlush: z.constants.Z_SYNC_FLUSH }) : b).toString(); } catch { return ''; } }).join('\n'), l = (t.match(/Jogador \d entrou de longe/g) || []).join();
+    ok('os jogadores 2 e 3 entraram no console', /Jogador 2/.test(l) && /Jogador 3/.test(l), l || lista.join());
   }
   } else if (!saiu) {
     ok('pausa', (await ack('pause')) === 'ack' && await ate(() => evs.at(-1).state === 'paused' || evs.find(e => e.state === 'paused'))); ok('esconde', (await ack('hide')) === 'ack'); await sleep(500); foto('2-escondido');
