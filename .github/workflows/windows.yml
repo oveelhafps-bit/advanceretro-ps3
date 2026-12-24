@@ -171,6 +171,8 @@ jobs:
             RPCS3="$(cygpath -w "$PWD/copia-$1/rpcs3.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" ELF=$2 MODO=$3 timeout 300 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
             cp "copia-$1"/log/*.log "copia-$1"/*.log "saida/$1/" 2>/dev/null || true
             taskkill //F //IM rpcs3.exe > /dev/null 2>&1 || true
+            # o registro do emulador só dá para ler depois que ele fecha: os jogadores de longe entraram no console?
+            if [ "$3" = longe ]; then sleep 2; j=$(cat "copia-$1"/RPCS3.* "copia-$1"/log/RPCS3.log 2>/dev/null | grep -aoh 'Jogador . entrou de longe' | sort -u | tr '\n' ' '); echo "$j" | grep -q 'Jogador 2.*Jogador 3' && echo "OK    entraram: $j" || { echo "FALHA entraram: $j"; ls -la "copia-$1" "copia-$1/log" | grep -i rpcs3; falhou=1; }; fi
           }
           # o app instala só o que o jogo usa: sem os temas e as traduções da janela do RPCS3, que nunca aparece nele
           rm -rf emulador/GuiConfigs/{light,dark} emulador/GuiConfigs/*.{qss,png,jpg}; find emulador/qt6/translations -name '*.qm' ! -name 'qt_pt_BR.qm' ! -name 'qt_en.qm' -delete
