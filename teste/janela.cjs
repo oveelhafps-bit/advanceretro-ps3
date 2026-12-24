@@ -91,18 +91,24 @@ app.whenReady().then(async () => {
   if (modo === 'longe') {
     // quem joga de longe: a peça do jogo anda com os botões que vêm pelo canal, e o jogador 2 entra e sai
     const { nativeImage } = require('electron');
-    const pontos = n => { foto(n); const i = nativeImage.createFromPath(path.join(SAIDA, n + '.png')), L = i.getSize().width, b = i.toBitmap(); let x = 0, k = 0; for (let v = 70; v < 630; v += 4) for (let u = 5; u < 995; u += 4) { const o = (v * L + u) * 4, m = Math.max(b[o], b[o + 1], b[o + 2]), q = Math.min(b[o], b[o + 1], b[o + 2]); if (m - q > 60) { x += u; k++; } } return k ? { x: Math.round(x / k), k } : null; };
-    const aperta = async (bits, vezes) => { for (let i = 0; i < vezes; i++) { raw(`input 1 ${bits} 128 128 128 128`); await sleep(120); raw('input 1 0 128 128 128 128'); await sleep(120); } };
-    const a = pontos('l0'); await aperta(64, 6); const e = pontos('l1-esquerda'); await aperta(128, 12); const d = pontos('l2-direita'); raw('input 1 off');
-    ok('a peça vai para a esquerda e depois para a direita', a && e && d && e.x < d.x - 40, JSON.stringify([a, e, d]));
-    const LOG = path.join(WIN ? path.dirname(RPCS3) : path.join(HOME, '.cache', 'rpcs3'), WIN ? 'log' : '', 'RPCS3.log'), log = () => { try { return fs.readFileSync(LOG, 'utf8'); } catch { return ''; } };
-    raw('input 2 1 128 128 128 128'); await sleep(1500); console.log('    log', (log().match(/.*de longe.*/g) || ['nada']).join(' | ')); raw('input 2 off'); await sleep(500); raw('input 3 0 0 255 128 128'); await sleep(500); raw('input 3 off');
+    // a peça é verde-escura: onde está o meio dela
+    const peca = n => { foto(n); const i = nativeImage.createFromPath(path.join(SAIDA, n + '.png')), L = i.getSize().width, b = i.toBitmap(); let x = 0, k = 0; for (let v = 70; v < 630; v += 3) for (let u = 5; u < 995; u += 3) { const o = (v * L + u) * 4; if (b[o + 1] > 40 && b[o + 1] < 90 && b[o + 2] < 50 && b[o + 1] > b[o + 2] + 15) { x += u; k++; } } return k > 20 ? Math.round(x / k) : null; };
+    const aperta = async bits => { raw(`input 1 ${bits} 128 128 128 128`); await sleep(180); raw('input 1 0 128 128 128 128'); await sleep(180); };
+    const a = peca('l0'); await aperta(128); const d = peca('l1-direita'); await aperta(64); const e = peca('l2-esquerda'); raw('input 1 off'); const f = peca('l3-solto');
+    ok('a peça vai para a direita e volta', a && d && e && d > a + 20 && e < d - 20, JSON.stringify([a, d, e, f]));
+    raw('input 2 1 128 128 128 128'); await sleep(1500); raw('input 2 off'); await sleep(500); raw('input 3 0 0 255 128 128'); await sleep(500); raw('input 3 off');
     for (const l of ['input 5 0 128 128 128 128', 'input 1 70000 128 128 128 128', 'input 1 0 300 0 0 0', 'input 1 0']) { const r = await ack(l); ok('recusa ' + l, r.startsWith('error'), r); }
     const n = evs.length; ok('troca de controles no meio', (await ack('pads')) === 'ack' && await ate(() => evs.slice(n).find(q => q.ev === 'perf' && q.fps > 5), 9000)); foto('l3-fim');
   }
   if (modo === 'pausado') { await ack('pause'); await ack('hide'); }
   if (modo === 'queda') { s.close(); ok('app caiu: o emulador fecha sozinho', await ate(() => saiu !== null, 15000), saiu); }
   else ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 15000), saiu);
+  // o registro do RPCS3 só fica inteiro depois que ele fecha (compactado)
+  if (modo === 'longe') {
+    await sleep(1500); const z = require('zlib'), D = WIN ? path.join(path.dirname(RPCS3), 'log') : path.join(HOME, '.cache', 'rpcs3');
+    const t = fs.readdirSync(D).filter(f => /^RPCS3\.log/.test(f)).map(f => { const b = fs.readFileSync(path.join(D, f)); try { return (f.endsWith('.gz') ? z.gunzipSync(b, { finishFlush: z.constants.Z_SYNC_FLUSH }) : b).toString(); } catch { return ''; } }).join('\n'), l = (t.match(/Jogador \d entrou de longe/g) || []).join();
+    ok('os jogadores 2 e 3 entraram no console', /Jogador 2/.test(l) && /Jogador 3/.test(l), l || fs.readdirSync(D).join());
+  }
   } else if (!saiu) {
     ok('pausa', (await ack('pause')) === 'ack' && await ate(() => evs.at(-1).state === 'paused' || evs.find(e => e.state === 'paused'))); ok('esconde', (await ack('hide')) === 'ack'); await sleep(500); foto('2-escondido');
     ok('volta', (await ack('show')) === 'ack' && (await ack('resume')) === 'ack'); await sleep(900); foto('3-volta');
