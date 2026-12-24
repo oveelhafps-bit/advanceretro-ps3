@@ -88,6 +88,18 @@ app.whenReady().then(async () => {
     f.setShape([]); await sleep(1500); c = await cor('c2-sem-recorte'); ok('com a camada inteira, sem recorte', cinza(c), c);
     f.hide(); await sleep(1500); c = await cor('c3-depois'); ok('jogo depois da camada', cinza(c), c);
   }
+  if (modo === 'longe') {
+    // quem joga de longe: a peça do jogo anda com os botões que vêm pelo canal, e o jogador 2 entra e sai
+    const { nativeImage } = require('electron');
+    const pontos = n => { foto(n); const i = nativeImage.createFromPath(path.join(SAIDA, n + '.png')), L = i.getSize().width, b = i.toBitmap(); let x = 0, k = 0; for (let v = 70; v < 630; v += 4) for (let u = 5; u < 995; u += 4) { const o = (v * L + u) * 4, m = Math.max(b[o], b[o + 1], b[o + 2]), q = Math.min(b[o], b[o + 1], b[o + 2]); if (m - q > 60) { x += u; k++; } } return k ? { x: Math.round(x / k), k } : null; };
+    const aperta = async (bits, vezes) => { for (let i = 0; i < vezes; i++) { raw(`input 1 ${bits} 128 128 128 128`); await sleep(120); raw('input 1 0 128 128 128 128'); await sleep(120); } };
+    const a = pontos('l0'); await aperta(64, 6); const e = pontos('l1-esquerda'); await aperta(128, 12); const d = pontos('l2-direita'); raw('input 1 off');
+    ok('a peça vai para a esquerda e depois para a direita', a && e && d && e.x < d.x - 40, JSON.stringify([a, e, d]));
+    const LOG = path.join(WIN ? path.dirname(RPCS3) : path.join(HOME, '.cache', 'rpcs3'), WIN ? 'log' : '', 'RPCS3.log'), log = () => { try { return fs.readFileSync(LOG, 'utf8'); } catch { return ''; } };
+    raw('input 2 1 128 128 128 128'); await sleep(1500); console.log('    log', (log().match(/.*de longe.*/g) || ['nada']).join(' | ')); raw('input 2 off'); await sleep(500); raw('input 3 0 0 255 128 128'); await sleep(500); raw('input 3 off');
+    for (const l of ['input 5 0 128 128 128 128', 'input 1 70000 128 128 128 128', 'input 1 0 300 0 0 0', 'input 1 0']) { const r = await ack(l); ok('recusa ' + l, r.startsWith('error'), r); }
+    const n = evs.length; ok('troca de controles no meio', (await ack('pads')) === 'ack' && await ate(() => evs.slice(n).find(q => q.ev === 'perf' && q.fps > 5), 9000)); foto('l3-fim');
+  }
   if (modo === 'pausado') { await ack('pause'); await ack('hide'); }
   if (modo === 'queda') { s.close(); ok('app caiu: o emulador fecha sozinho', await ate(() => saiu !== null, 15000), saiu); }
   else ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 15000), saiu);

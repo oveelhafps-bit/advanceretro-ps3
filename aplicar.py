@@ -63,6 +63,12 @@ GANCHOS = [
     ('rpcs3/Input/pad_thread.cpp', '#include "pad_thread.h"\n', '#include "pad_thread.h"\n#include "../AdvanceRetro.h"\n'),
     ('rpcs3/Input/pad_thread.cpp', '	g_cfg_input_configs.load();\n', '	g_cfg_input_configs.load();\n	AdvanceRetro::PreparePads();\n'),
     ('rpcs3/Input/pad_thread.cpp', '			{\n				open_home_menu();\n', '			{\n				if (!AdvanceRetro::PressPsButton())\n					open_home_menu();\n'),
+    # quem joga de longe: entra no lugar vazio, e os botões dele se somam aos do PC
+    ('rpcs3/Input/pad_thread.cpp', '	std::lock_guard lock(pad::g_pad_mutex);\n\n	for (auto& pad : m_pads)\n	{\n		if (!pad || !pad->is_connected())\n',
+     '	std::lock_guard lock(pad::g_pad_mutex);\n	AdvanceRetro::ConnectRemotePads(m_pads);\n\n	for (auto& pad : m_pads)\n	{\n		if (!pad || !pad->is_connected())\n'),
+    ('rpcs3/Input/pad_thread.cpp', '0.0f, 255.0f)));\n		}\n	}\n}\n\nvoid pad_thread::update_pad_states()\n',
+     '0.0f, 255.0f)));\n		}\n	}\n\n	AdvanceRetro::ApplyRemoteInput(m_pads);\n}\n\nvoid pad_thread::update_pad_states()\n'),
+    ('rpcs3/Input/pad_thread.cpp', '		m_info.now_connect = connected_devices + num_ldd_pad;\n', '		m_info.now_connect = connected_devices + num_ldd_pad + AdvanceRetro::CountRemotePads();\n'),
     # na configuração, a vírgula separa as teclas: sem um nome, ela mesma não podia ser escolhida
     ('rpcs3/Input/keyboard_pad_handler.cpp', '	if (keyName == "Alt") return Qt::Key_Alt;\n', '	if (keyName == "Comma") return Qt::Key_Comma; // AdvanceRetro\n	if (keyName == "Alt") return Qt::Key_Alt;\n'),
     # janela do jogo com imagem própria dentro da do app: o Windows só deixa se o programa disser que conhece o Windows 8 ou mais novo

@@ -13,6 +13,7 @@
 #include "Emu/system_progress.hpp"
 #include "Emu/system_utils.hpp"
 #include "Emu/Io/PadHandler.h"
+#include "Emu/Io/pad_types.h"
 #include "Emu/Io/pad_config.h"
 #include "Input/pad_thread.h"
 #include "util/logs.hpp"
@@ -30,6 +31,7 @@
 #include <QWindow>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -63,7 +65,7 @@ namespace
 {
 	constexpr size_t MAX_LINE = 4096;
 	// do canal do PS3 (o "emu" do hello diz de quem é). 2: botões escolhidos no app (AdvanceRetro-botoes.txt) e botão PS
-	constexpr int PROTOCOL_VERSION = 2;
+	constexpr int PROTOCOL_VERSION = 3;
 
 	// ---------------------------------------------------------------------------------------------------------------
 	// Canal local: o app é o servidor, nós somos o cliente. Leitura numa thread própria, escrita de qualquer thread.
@@ -554,6 +556,11 @@ namespace
 				SETTINGS[i].apply(s_chosen[i]);
 	}
 
+	// "input": botões de quem está jogando de longe (o amigo ou o celular), um número por jogador: os 16 botões, as quatro
+	// alavancas (8 bits cada) e, no bit 63, se ele está jogando. Quem lê é a thread dos controles
+	constexpr u64 REMOTE_ON = 1ull << 63;
+	std::array<std::atomic<u64>, 4> s_remote{};
+
 	void HandleCommand(const std::string& line)
 	{
 		const std::vector<std::string_view> w = SplitWords(line);
@@ -629,6 +636,25 @@ namespace
 		{
 			pad::reset(Emu.GetTitleID());
 			SendAck(cmd);
+		}
+		else if ((n == 7 || (n == 3 && w[2] == "off")) && cmd == "input")
+		{
+			// sem "ack": chegam dezenas por segundo
+			const auto player = ParseInt(w[1], 1, 4);
+			const auto mask = n == 3 ? std::optional<int>(0) : ParseInt(w[2], 0, 65535);
+			int axes[4] = {128, 128, 128, 128};
+			bool ok = player && mask;
+			for (size_t i = 3; ok && i < n; i++)
+			{
+				const auto v = ParseInt(w[i], 0, 255);
+				ok = v.has_value();
+				axes[i - 3] = v.value_or(128);
+			}
+			if (!ok)
+				SendError(cmd, "botões inválidos");
+			else
+				s_remote[*player - 1] = n == 3 ? 0 : (REMOTE_ON | static_cast<u64>(*mask) | static_cast<u64>(axes[0]) << 16 | static_cast<u64>(axes[1]) << 24 |
+													 static_cast<u64>(axes[2]) << 32 | static_cast<u64>(axes[3]) << 40);
 		}
 		else if (n == 1 && cmd == "screenshot")
 		{
@@ -1011,6 +1037,87 @@ void AdvanceRetro::PreparePads()
 	{
 		g_input_config_override = "AdvanceRetro";
 		ar_log.notice("Controles ligados: %d", players);
+	}
+}
+
+// na ordem do protocolo: ✕ □ SELECT START ↑ ↓ ← → ○ △ L1 R1 L2 R2 L3 R3
+static constexpr std::array<std::pair<u32, u32>, 16> REMOTE_BUTTONS = {{
+	{CELL_PAD_BTN_OFFSET_DIGITAL2, CELL_PAD_CTRL_CROSS}, {CELL_PAD_BTN_OFFSET_DIGITAL2, CELL_PAD_CTRL_SQUARE},
+	{CELL_PAD_BTN_OFFSET_DIGITAL1, CELL_PAD_CTRL_SELECT}, {CELL_PAD_BTN_OFFSET_DIGITAL1, CELL_PAD_CTRL_START},
+	{CELL_PAD_BTN_OFFSET_DIGITAL1, CELL_PAD_CTRL_UP}, {CELL_PAD_BTN_OFFSET_DIGITAL1, CELL_PAD_CTRL_DOWN},
+	{CELL_PAD_BTN_OFFSET_DIGITAL1, CELL_PAD_CTRL_LEFT}, {CELL_PAD_BTN_OFFSET_DIGITAL1, CELL_PAD_CTRL_RIGHT},
+	{CELL_PAD_BTN_OFFSET_DIGITAL2, CELL_PAD_CTRL_CIRCLE}, {CELL_PAD_BTN_OFFSET_DIGITAL2, CELL_PAD_CTRL_TRIANGLE},
+	{CELL_PAD_BTN_OFFSET_DIGITAL2, CELL_PAD_CTRL_L1}, {CELL_PAD_BTN_OFFSET_DIGITAL2, CELL_PAD_CTRL_R1},
+	{CELL_PAD_BTN_OFFSET_DIGITAL2, CELL_PAD_CTRL_L2}, {CELL_PAD_BTN_OFFSET_DIGITAL2, CELL_PAD_CTRL_R2},
+	{CELL_PAD_BTN_OFFSET_DIGITAL1, CELL_PAD_CTRL_L3}, {CELL_PAD_BTN_OFFSET_DIGITAL1, CELL_PAD_CTRL_R3},
+}};
+
+void AdvanceRetro::ConnectRemotePads(const std::array<std::shared_ptr<Pad>, CELL_PAD_MAX_PORT_NUM>& pads)
+{
+	for (usz i = 0; i < s_remote.size(); i++)
+	{
+		const std::shared_ptr<Pad>& pad = pads[i];
+		// só o lugar vazio: com um controle de verdade ali, os botões dos dois se somam
+		if (!pad || pad->m_pad_handler != pad_handler::null || pad->ldd)
+			continue;
+		const bool on = (s_remote[i].load() & REMOTE_ON) != 0;
+		if (on && !pad->is_connected())
+		{
+			pad->Init(CELL_PAD_STATUS_CONNECTED | CELL_PAD_STATUS_ASSIGN_CHANGES,
+				CELL_PAD_CAPABILITY_PS3_CONFORMITY | CELL_PAD_CAPABILITY_PRESS_MODE | CELL_PAD_CAPABILITY_HP_ANALOG_STICK | CELL_PAD_CAPABILITY_ACTUATOR | CELL_PAD_CAPABILITY_SENSOR_MODE,
+				CELL_PAD_DEV_TYPE_STANDARD, CELL_PAD_PCLASS_TYPE_STANDARD, 0, 0, 0, 50);
+			pad->m_buttons.clear();
+			for (const auto& [offset, code] : REMOTE_BUTTONS)
+				pad->m_buttons.emplace_back(offset, std::vector<std::set<u32>>{}, code);
+			constexpr std::array<u32, 4> sticks = {CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X, CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y, CELL_PAD_BTN_OFFSET_ANALOG_RIGHT_X, CELL_PAD_BTN_OFFSET_ANALOG_RIGHT_Y};
+			for (usz k = 0; k < sticks.size(); k++)
+				pad->m_sticks[k] = AnalogStick(sticks[k], {}, {});
+			pad->m_sensors[0] = AnalogSensor(CELL_PAD_BTN_OFFSET_SENSOR_X, 0, 0, 0, DEFAULT_MOTION_X);
+			pad->m_sensors[1] = AnalogSensor(CELL_PAD_BTN_OFFSET_SENSOR_Y, 0, 0, 0, DEFAULT_MOTION_Y);
+			pad->m_sensors[2] = AnalogSensor(CELL_PAD_BTN_OFFSET_SENSOR_Z, 0, 0, 0, DEFAULT_MOTION_Z);
+			pad->m_sensors[3] = AnalogSensor(CELL_PAD_BTN_OFFSET_SENSOR_G, 0, 0, 0, DEFAULT_MOTION_G);
+			ar_log.notice("Jogador %d entrou de longe", i + 1);
+		}
+		else if (!on && pad->is_connected())
+		{
+			pad->m_port_status &= ~CELL_PAD_STATUS_CONNECTED;
+			pad->m_port_status |= CELL_PAD_STATUS_ASSIGN_CHANGES;
+		}
+	}
+}
+
+u32 AdvanceRetro::CountRemotePads()
+{
+	return static_cast<u32>(std::count_if(s_remote.begin(), s_remote.end(), [](const auto& v) { return (v.load() & REMOTE_ON) != 0; }));
+}
+
+void AdvanceRetro::ApplyRemoteInput(const std::array<std::shared_ptr<Pad>, CELL_PAD_MAX_PORT_NUM>& pads)
+{
+	for (usz i = 0; i < s_remote.size(); i++)
+	{
+		const u64 v = s_remote[i].load();
+		const std::shared_ptr<Pad>& pad = pads[i];
+		if (!(v & REMOTE_ON) || !pad || !pad->is_connected())
+			continue;
+		for (usz k = 0; k < REMOTE_BUTTONS.size(); k++)
+		{
+			if (!(v >> k & 1))
+				continue;
+			for (ButtonExternal& button : pad->m_buttons_external)
+			{
+				if (button.m_offset == REMOTE_BUTTONS[k].first && button.m_outKeyCode == REMOTE_BUTTONS[k].second)
+				{
+					button.m_pressed = true;
+					button.m_value = 255;
+				}
+			}
+		}
+		// alavanca parada não mexe na de quem está no PC
+		for (usz k = 0; k < pad->m_sticks_external.size(); k++)
+		{
+			if (const u16 value = v >> (16 + k * 8) & 0xff; value != 128)
+				pad->m_sticks_external[k].m_value = value;
+		}
 	}
 }
 

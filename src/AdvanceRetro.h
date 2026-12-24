@@ -14,14 +14,20 @@
 //                   | set scale 25..800 (resolução em %, 100 = a do PS3) | set volume 0..100 | set vsync 0|1
 //                   | set stretch 0|1 (estica a imagem) | set upscaler 0..2 (vizinho mais próximo, bilinear, FSR) | set sharpen 0..100
 //                   | pads (confere de novo os controles ligados)
+//                   | input JOGADOR BOTOES LX LY RX RY (quem joga de longe: 16 botões num número, alavancas 0..255 com o
+//                   centro em 128; sem resposta) | input JOGADOR off (saiu)
 //                   | set show_fps 0|1 | set speed 0|100 (0 = sem limite) | set cursor 0|1 (seta do mouse)
 //   emulador → app: JSON por linha: hello, state (com o código do jogo), perf, progress (preparando o jogo), escape,
 //                   key (F1 a F12), ack, error, bye
 
 #pragma once
 
+#include <array>
+#include <memory>
 #include <string>
 #include <string_view>
+
+#include "Emu/Io/pad_types.h"
 
 class QEvent;
 class QWindow;
@@ -53,6 +59,12 @@ namespace AdvanceRetro
 
 	// Botão PS do controle: quem abre o menu é o app. Devolve false fora do modo integrado (aí abre o do RPCS3)
 	bool PressPsButton();
+
+	// Quem joga de longe: põe um controle no lugar vazio do jogador e soma os botões dele aos do PC. Chamadas pela thread
+	// dos controles, com a trava deles
+	void ConnectRemotePads(const std::array<std::shared_ptr<Pad>, CELL_PAD_MAX_PORT_NUM>& pads);
+	void ApplyRemoteInput(const std::array<std::shared_ptr<Pad>, CELL_PAD_MAX_PORT_NUM>& pads);
+	u32 CountRemotePads();
 
 	// A janela do jogo foi criada: vira filha da janela do app e segue os comandos de posição
 	void AttachDisplay(QWindow* window);
