@@ -8,6 +8,9 @@ on:
       compilacao:
         description: Só testar o emulador de uma compilação que já terminou (número da execução)
         default: ''
+      so:
+        description: Só este teste (por exemplo, longe)
+        default: ''
   push:
     branches: [principal]
     paths: [BASE, aplicar.py, "src/**", "teste/**", ".github/workflows/windows.yml"]
@@ -160,6 +163,7 @@ jobs:
       - name: Testar
         env:
           FONTE: ${{ github.workspace }}\rpcs3
+          SO: ${{ inputs.so }}
         run: |
           falhou=0
           roda() { # nome, programa, modo
@@ -170,6 +174,7 @@ jobs:
           }
           # o app instala só o que o jogo usa: sem os temas e as traduções da janela do RPCS3, que nunca aparece nele
           rm -rf emulador/GuiConfigs/{light,dark} emulador/GuiConfigs/*.{qss,png,jpg}; find emulador/qt6/translations -name '*.qm' ! -name 'qt_pt_BR.qm' ! -name 'qt_en.qm' -delete
+          if [ -n "$SO" ]; then roda "$SO" gs_gcm_tetris.elf "$SO"; exit $falhou; fi
           roda tetris gs_gcm_tetris.elf ''
           roda cubo gs_gcm_cube.elf ''
           roda teclas gs_gcm_tetris.elf teclas
